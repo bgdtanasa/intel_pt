@@ -9,8 +9,8 @@ resources
 examples/*
 examples
 
-src/*.d
-src/*.o
+build/*
+build
 
 kmod/.*
 kmod/*.ko
@@ -21,5 +21,7 @@ kmod/Module*
 kmod/modules*
 
 myperf
+myperf.map
 branches.log*
 unwind.log*
+intel_pt.bin

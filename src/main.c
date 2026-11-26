@@ -52,8 +52,6 @@
 #endif
 #define CLOCK_TSC (20)
 
-//  /sys/bus/event_source/devices/intel_pt/type
-#define INTEL_PT_TYPE              ((__u32) (10u))
 // /sys/bus/event_source/devices/intel_pt/format/*
 #define INTEL_PT_CONFIG_PT         ((__u64) (1llu <<  0llu))
 #define INTEL_PT_CONFIG_CYC        ((__u64) (1llu <<  1llu))
@@ -374,7 +372,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
     perfed_brks(perfed_pid);
 #endif
 
-    intel_pt_enable(perfing_fd); fprintf(stdout, "Running Intel PT at %20.2lf ...\n", ((double) (read_tsc())));
+    intel_pt_enable(perfing_fd); fprintf(stdout, "Enabling Intel PT at %20.2lf ...\n", ((double) (read_tsc())));
     for (;;) {
       data_head = __atomic_load_n(&perf_metadata->data_head, __ATOMIC_ACQUIRE);
       if (data_tail + perf_header_sz <= data_head) {
@@ -746,7 +744,7 @@ static void perfed_setup(void) {
     struct perf_event_attr perf_attrs;
 
     memset(&perf_attrs, 0, sizeof(perf_attrs));
-    perf_attrs.type           = INTEL_PT_TYPE;
+    perf_attrs.type           = ((__u32) (INTEL_PT_TYPE));
     perf_attrs.size           = sizeof(struct perf_event_attr);
     perf_attrs.config         = INTEL_PT_CONFIG;
     //perf_attrs.sample_period  = 10llu;

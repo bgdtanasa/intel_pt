@@ -3,11 +3,14 @@
 #include <linux/cdev.h>
 #include <linux/file.h>
 #include <linux/pagemap.h>
+#include <linux/mm.h>
+#include <linux/string.h>
 
 #include <uapi/linux/mman.h>
 
 MODULE_AUTHOR("Bogdan Tanasa");
 MODULE_LICENSE("GPL");
+MODULE_DESCRIPTION("");
 
 #define MAX_NO_US_MAPPINGS (256u)
 #define MAX_NO_KS_MAPPINGS (512u)
@@ -105,7 +108,7 @@ static void add_mapping(const char* const            _name,
   name = (name != NULL) ? (name + 1) : (_name);
 
   if (*no_mappings == 0u) {
-    strncpy(&mappings[ 0u ].name[ 0u ], name, MAX_NAME_LEN - 1u);
+    strscpy(&mappings[ 0u ].name[ 0u ], name, MAX_NAME_LEN - 1u);
     mappings[ 0u ].addr         = addr;
     mappings[ 0u ].sz           = sz;
     mappings[ 0u ].perfing_addr = 0lu;
@@ -125,7 +128,7 @@ static void add_mapping(const char* const            _name,
         mappings[ j + 1 ] = mappings[ j ];
       }
     }
-    strncpy(&mappings[ i ].name[ 0u ], name, MAX_NAME_LEN - 1u);
+    strscpy(&mappings[ i ].name[ 0u ], name, MAX_NAME_LEN - 1u);
     mappings[ i ].addr         = addr;
     mappings[ i ].sz           = sz;
     mappings[ i ].perfing_addr = 0lu;
@@ -145,20 +148,18 @@ static void unmap_mappings(mapping_t* const mappings, const unsigned int no_mapp
     if ((mappings[ i ].vma != NULL) && (mappings[ i ].perfing_vma != NULL)) {
       mmap_read_lock(mappings[ i ].perfing_vma->vm_mm);
       for (unsigned long j = 0lu; j < mappings[ i ].sz; j += 4096lu) {
-        pte_t*       pte      = NULL;
-        spinlock_t*  spinlock = NULL;
+        struct follow_pfnmap_args pfn_args = {
+          .vma     = mappings[ i ].perfing_vma,
+          .address = mappings[ i ].perfing_addr + j
+        };
 
-        if (follow_pte(mappings[ i ].perfing_vma, mappings[ i ].perfing_addr + j, &pte, &spinlock) == 0) {
-          const pte_t this_pte = ptep_get(pte);
+        if (follow_pfnmap_start(&pfn_args) == 0) {
+          const unsigned long pfn = pfn_args.pfn;
+          struct page* const  pg  = (pfn_valid(pfn) == 1) ? (pfn_to_page(pfn)) : (NULL);
 
-          pte_unmap_unlock(pte, spinlock);
-          if (pte_present(this_pte)) {
-            const unsigned long pfn = pte_pfn(this_pte);
-            struct page* const  pg  = (pfn_valid(pfn) == 1) ? (pfn_to_page(pfn)) : (NULL);
-
-            if (pg != NULL) {
-              unpin_user_page(pg);
-            }
+          follow_pfnmap_end(&pfn_args);
+          if (pg != NULL) {
+            unpin_user_page(pg);
           }
         }
       }
@@ -277,8 +278,8 @@ static void do_us_mappings(void) {
       VMA_ITERATOR(perfed_vmi, perfed_mm, 0);
       for_each_vma(perfed_vmi, perfed_vma) {
         struct file* const  file      = perfed_vma->vm_file;
-        const unsigned long vmi_start = vma_iter_addr(&perfed_vmi);
-        const unsigned long vmi_end   = vma_iter_end(&perfed_vmi);
+        const unsigned long vmi_start = perfed_vma->vm_start;
+        const unsigned long vmi_end   = perfed_vma->vm_end;
 
         // Executable mappings
         if (perfed_vma->vm_flags & VM_EXEC) {
@@ -570,11 +571,11 @@ static int my_open(struct inode* inode, struct file* file) {
       mmap_read_lock(perfed_mm);
       VMA_ITERATOR(perfed_vmi, perfed_mm, 0);
       for_each_vma(perfed_vmi, perfed_vma) {
-        const unsigned long vmi_start = vma_iter_addr(&perfed_vmi);
-        const unsigned long vmi_end   = vma_iter_end(&perfed_vmi);
+        const unsigned long vmi_start = perfed_vma->vm_start;
+        const unsigned long vmi_end   = perfed_vma->vm_end;
 
         if ((vmi_start <= perfed_regs->sp) && (perfed_regs->sp < vmi_end)) {
-          strncpy(&stk_mapping.name[ 0u ], "stack", MAX_NAME_LEN - 1u);
+          strscpy(&stk_mapping.name[ 0u ], "stack", MAX_NAME_LEN - 1u);
           stk_mapping.addr         = vmi_start;
           stk_mapping.sz           = vmi_end - vmi_start;
           stk_mapping.perfing_addr = 0lu;

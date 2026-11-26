@@ -592,9 +592,9 @@ void parse_objdump(const int                    perfed_pid __attribute__((unused
     }
   }
   if (mapping != NULL) {
-    unsigned char* inst_buffer     = ((unsigned char*) (mapping->perfing_addr));
-    unsigned int   inst_buffer_len = ((unsigned int) (mapping->sz));
-    unsigned char* inst_bytes      = inst_buffer;
+    const unsigned char* const inst_buffer     = ((unsigned char*) (mapping->perfing_addr));
+    const unsigned int         inst_buffer_len = ((unsigned int) (mapping->sz));
+    const unsigned char*       inst_bytes      = inst_buffer;
 
     xed_decoded_inst_t xedd;
     xed_error_enum_t   xed_error;
@@ -655,9 +655,9 @@ void parse_vmlinux(void) {
   fprintf(stdout, "====== KERNEL ======\n");
   no_insts_vmlinux = no_insts;
   for (unsigned long i = 0lu; i < no_ks_mappings; i++) {
-    unsigned char* inst_buffer     = ((unsigned char*) (ks_mappings[ i ].perfing_addr));
-    unsigned int   inst_buffer_len = ((unsigned int) (ks_mappings[ i ].sz));
-    unsigned char* inst_bytes      = inst_buffer;
+    const unsigned char* const inst_buffer     = ((unsigned char*) (ks_mappings[ i ].perfing_addr));
+    const unsigned int         inst_buffer_len = ((unsigned int) (ks_mappings[ i ].sz));
+    const unsigned char*       inst_bytes      = inst_buffer;
 
     xed_decoded_inst_t xedd;
     xed_error_enum_t   xed_error;

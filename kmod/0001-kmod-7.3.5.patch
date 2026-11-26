@@ -1,0 +1,90 @@
+From 942f361fd8ee6798b6e60b0a6f9c2ed7566779e1 Mon Sep 17 00:00:00 2001
+From: Bogdan Tanasa <etnsbgd@gmail.com>
+Date: Thu, 26 Nov 2026 12:55:40 +0100
+Subject: [PATCH] kmod patch
+
+---
+ include/uapi/linux/time.h | 1 +
+ kernel/events/core.c      | 5 +++++
+ kernel/kallsyms.c         | 1 +
+ kernel/kprobes.c          | 2 ++
+ kernel/module/main.c      | 3 +++
+ 5 files changed, 12 insertions(+)
+
+diff --git a/include/uapi/linux/time.h b/include/uapi/linux/time.h
+index 16ca1ac..6d219ab 100644
+--- a/include/uapi/linux/time.h
++++ b/include/uapi/linux/time.h
+@@ -62,6 +62,7 @@ struct timezone {
+  */
+ #define CLOCK_SGI_CYCLE			10
+ #define CLOCK_TAI			11
++#define CLOCK_TSC			20
+ 
+ #define MAX_CLOCKS			16
+ 
+diff --git a/kernel/events/core.c b/kernel/events/core.c
+index 9b90b68..624fa34 100644
+--- a/kernel/events/core.c
++++ b/kernel/events/core.c
+@@ -13835,6 +13835,11 @@ static int perf_event_set_clock(struct perf_event *event, clockid_t clk_id)
+ 		event->clock = &ktime_get_clocktai_ns;
+ 		break;
+ 
++	case CLOCK_TSC:
++		event->clock = &rdtsc_ordered;
++		nmi_safe = true;
++		break;
++
+ 	default:
+ 		return -EINVAL;
+ 	}
+diff --git a/kernel/kallsyms.c b/kernel/kallsyms.c
+index aec2f06..4ba1a5a 100644
+--- a/kernel/kallsyms.c
++++ b/kernel/kallsyms.c
+@@ -239,6 +239,7 @@ unsigned long kallsyms_lookup_name(const char *name)
+ 
+ 	return module_kallsyms_lookup_name(name);
+ }
++EXPORT_SYMBOL(kallsyms_lookup_name);
+ 
+ /*
+  * Iterate over all symbols in vmlinux.  For symbols from modules use
+diff --git a/kernel/kprobes.c b/kernel/kprobes.c
+index e787e49..4b18fe6 100644
+--- a/kernel/kprobes.c
++++ b/kernel/kprobes.c
+@@ -135,6 +135,7 @@ struct kprobe_insn_cache kprobe_insn_slots = {
+ 	.insn_size = MAX_INSN_SIZE,
+ 	.nr_garbage = 0,
+ };
++EXPORT_SYMBOL(kprobe_insn_slots);
+ static int collect_garbage_slots(struct kprobe_insn_cache *c);
+ 
+ /**
+@@ -358,6 +359,7 @@ struct kprobe_insn_cache kprobe_optinsn_slots = {
+ 	/* .insn_size is initialized later */
+ 	.nr_garbage = 0,
+ };
++EXPORT_SYMBOL(kprobe_optinsn_slots);
+ #endif /* CONFIG_OPTPROBES */
+ #endif /* __ARCH_WANT_KPROBES_INSN_SLOT */
+ 
+diff --git a/kernel/module/main.c b/kernel/module/main.c
+index c1b34dc..876b5eb 100644
+--- a/kernel/module/main.c
++++ b/kernel/module/main.c
+@@ -76,6 +76,9 @@
+ DEFINE_MUTEX(module_mutex);
+ LIST_HEAD(modules);
+ 
++EXPORT_SYMBOL(module_mutex);
++EXPORT_SYMBOL(modules);
++
+ /* Work queue for freeing init sections in success case */
+ static void do_free_init(struct work_struct *w);
+ static DECLARE_WORK(init_free_wq, do_free_init);
+-- 
+2.43.0
+
