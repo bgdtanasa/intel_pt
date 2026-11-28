@@ -533,16 +533,7 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
   }
 
 #if defined(EN_SW_UTIL)
-  {
-    sw_util_t* const sw_util = &sw_util_queue[ sw_util_queue_tail ];
-
-    if ((sw_util->tsc != 0llu) && (tsc_approx_ref >= sw_util->tsc)) {
-      xed_tid_switch(sw_util);
-
-      memset(sw_util, 0, sizeof(sw_util_t));
-      sw_util_queue_tail = (sw_util_queue_tail + 1u) % SW_UTIL_QUEUE_LEN;
-    }
-  }
+  xed_tid_switch(tsc_approx_ref);
 #endif
 #if defined(EN_PTRACE_UNWIND)
   xed_unwind(tsc_approx_ref);
@@ -702,7 +693,7 @@ static unsigned long long int ip_decode(const volatile unsigned char** x,
   }
   if (last_ip_update == 0u) {
   } else if (last_ip_update == 1u) {
-    if ((xed_is_enabled(ip) == 1u) && (ip != 0llu) && (xed_unwind_find_inst(ip) == NULL)) {
+    if ((xed_is_enabled(ip, tsc_approx_ref, cyc_cnt_ref) == 1u) && (ip != 0llu) && (xed_unwind_find_inst(ip) == NULL)) {
       print_intel_pt_bytes(x_p, n_p, n_orig);
       print_intel_pt_pkts();
       fprintf(stderr, "ip_decode error :: 0 ip_bytes = %u ip = %16llx last_ip = %16llx\n", ip_bytes, ip, last_ip); for (;;) { }
@@ -726,7 +717,7 @@ static unsigned long long int ip_decode(const volatile unsigned char** x,
 
         // A FUP closing an OVF behaves as a TIP_PGE
         xed_intel_pt_tip_enable(ip, tsc_approx_ref, cyc_cnt_ref);
-        xed_update_last_inst(ip);
+        xed_update_last_inst(ip, tsc_approx_ref, cyc_cnt_ref);
         xed_process_branches(0u, 0u, 0llu, tsc_approx_ref, cyc_cnt_ref);
       }
     } else if (pkt_type == INTEL_PT_PKT_TIP_PGE) {
@@ -736,7 +727,7 @@ static unsigned long long int ip_decode(const volatile unsigned char** x,
 
       // A TIP_PGE closing an OVF
       xed_intel_pt_tip_enable(ip, tsc_approx_ref, cyc_cnt_ref);
-      xed_update_last_inst(ip);
+      xed_update_last_inst(ip, tsc_approx_ref, cyc_cnt_ref);
       xed_process_branches(0u, 0u, 0llu, tsc_approx_ref, cyc_cnt_ref);
     } else if (pkt_type == INTEL_PT_PKT_TIP) {
       const unsigned long long int async_src = is_async_event(ip); //(ip_uncompressed == 1u) ? (is_async_event(ip)) : (0llu);
@@ -746,7 +737,7 @@ static unsigned long long int ip_decode(const volatile unsigned char** x,
         //fprintf(stdout, "async TIP :: %16llx -> %16llx :: %20.2lf\n", async_src, async_dst, tsc_approx_ref);
 
         xed_async_enter(async_src, async_dst, tsc_approx_ref, cyc_cnt_ref);
-        xed_update_last_inst(ip);
+        xed_update_last_inst(ip, tsc_approx_ref, cyc_cnt_ref);
         xed_process_branches(0u, 0u, 0llu, tsc_approx_ref, cyc_cnt_ref);
       } else {
         xed_process_branches(0u, 0u, ip, tsc_approx_ref, cyc_cnt_ref);

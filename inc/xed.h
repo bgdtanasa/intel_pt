@@ -180,10 +180,12 @@ extern void xed_intel_pt_tip_disable(const double                 tsc,
                                      const unsigned long long int cyc_cnt);
 
 #if defined(EN_SW_UTIL)
-extern void xed_tid_switch(const sw_util_t* const sw_util);
+extern void xed_tid_switch(const double tsc);
 #endif
 
-extern void xed_update_last_inst(const unsigned long long addr);
+extern void xed_update_last_inst(const unsigned long long     addr,
+                                 const double                 tsc,
+                                 const unsigned long long int cyc_cnt);
 extern void xed_process_branches(const unsigned int           tnt,
                                  const unsigned int           tnt_len,
                                  const unsigned long long int tip,
@@ -211,6 +213,8 @@ extern void                  xed_unwind_link_inst_to_dwarf(void);
 
 extern void xed_close(void);
 
-extern unsigned int xed_is_enabled(const unsigned long long int addr);
+extern unsigned int xed_is_enabled(const unsigned long long int addr,
+                                   const double                 tsc,
+                                   const unsigned long long int cyc_cnt);
 
 #endif

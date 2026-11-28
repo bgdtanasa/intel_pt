@@ -768,7 +768,7 @@ void xed_intel_pt_pip(const unsigned long long int pgd,
                       const double                 tsc,
                       const unsigned long long int cyc_cnt) {
   if (this_pgd == pgd) {
-    fprintf(branches_fp, "Pid Cont  %16llx :: %20.2lf %20llu\n", pgd, tsc, cyc_cnt);
+    fprintf(branches_fp, "Pid Info  %16llx :: %20.2lf %20llu\n", pgd, tsc, cyc_cnt);
   } else {
     if (this_pgd != 0llu) {
       fprintf(branches_fp, "Pid Exit  %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
@@ -833,25 +833,39 @@ void xed_intel_pt_tip_disable(const double                 tsc,
 }
 
 #if defined(EN_SW_UTIL)
-void xed_tid_switch(const sw_util_t* const sw_util) {
-  if (sw_util->out == 1u) {
-    fprintf(branches_fp, "Y :: %20.2lf %6.2lf\n", ((double) (sw_util->tsc)), sw_util->util);
-  } else {
-    fprintf(branches_fp, "X :: %20.2lf %6.2lf\n", ((double) (sw_util->tsc)), sw_util->util);
+void xed_tid_switch(const double tsc) {
+  sw_util_t* const sw_util = &sw_util_queue[ sw_util_queue_tail ];
+  const double     sw_tsc  = ((double) (sw_util->tsc));
+
+  if ((sw_util->tsc != 0llu) && (tsc >= sw_tsc)) {
+    if (sw_util->out == 1u) {
+      fprintf(branches_fp, "Y :: %20.2lf %6.2lf\n", sw_tsc, sw_util->util);
+    } else {
+      fprintf(branches_fp, "X :: %20.2lf %6.2lf\n", sw_tsc, sw_util->util);
+    }
+
+    memset(sw_util, 0, sizeof(sw_util_t));
+    sw_util_queue_tail = (sw_util_queue_tail + 1u) % SW_UTIL_QUEUE_LEN;
   }
 }
 #endif
 
-void xed_update_last_inst(const unsigned long long addr) {
+void xed_update_last_inst(const unsigned long long     addr,
+                          const double                 tsc,
+                          const unsigned long long int cyc_cnt) {
   const inst_t* const inst = xed_unwind_find_inst(addr);
 
   if (inst != NULL) {
     this_ctx->last_inst = ((signed long long) (inst - &insts[ 0u ]));
+
+    if ((addr <= vm_us) && (this_pgd == 0llu)) {
+      fprintf(branches_fp, "Pid Enter %16lx :: %20.2lf %20llu\n", perfed_pgd, 0.0f, 0llu);
+      this_pgd = ((unsigned long long int) (perfed_pgd));
+    }
   } else {
     this_ctx->last_inst = -1ll;
 
-    if (xed_is_enabled(addr) == 0u) {
-      fprintf(branches_fp, "PGD :: %16llx %16lx :: %16llx\n", this_pgd, perfed_pgd, addr);
+    if (xed_is_enabled(addr, tsc, cyc_cnt) == 0u) {
       return;
     }
 
@@ -940,7 +954,7 @@ void xed_process_branches(const unsigned int           tnt,
           if (br != 0u) {
             update_inst_stats(insts[ this_ctx->last_inst ].iclass);
             branches_n++;
-            xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.j.addr);
+            xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.j.addr, x_tnt->tsc, x_tnt->cyc_cnt);
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
             fprintf(branches_fp, "%s -> %16llx 1 :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, x_tnt->tsc);
 #endif
@@ -984,14 +998,14 @@ void xed_process_branches(const unsigned int           tnt,
 
           update_inst_stats(insts[ this_ctx->last_inst ].iclass);
           branches_n++;
-          xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.c.addr);
+          xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.c.addr, 0.0f, 0llu);
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
           fprintf(branches_fp, "%s -> %16llx U :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, 0.0);
 #endif
         } else if (insts[ this_ctx->last_inst ].category == XED_CATEGORY_UNCOND_BR) {
           update_inst_stats(insts[ this_ctx->last_inst ].iclass);
           branches_n++;
-          xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.j.addr);
+          xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.j.addr, 0.0f, 0llu);
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
           fprintf(branches_fp, "%s -> %16llx U :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, 0.0);
 #endif
@@ -1025,7 +1039,7 @@ void xed_process_branches(const unsigned int           tnt,
 
               update_inst_stats(insts[ this_ctx->last_inst ].iclass);
               branches_n++;
-              xed_update_last_inst(ret);
+              xed_update_last_inst(ret, x_tnt->tsc, x_tnt->cyc_cnt);
   #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
               fprintf(branches_fp, "%s -> %16llx 1 :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, x_tnt->tsc);
   #endif
@@ -1093,7 +1107,7 @@ void xed_process_branches(const unsigned int           tnt,
           }
           update_inst_stats(insts[ this_ctx->last_inst ].iclass);
           branches_n++;
-          xed_update_last_inst(x_tip->tip);
+          xed_update_last_inst(x_tip->tip, x_tip->tsc, x_tip->cyc_cnt);
           this_ctx->tip_queue_tail = (this_ctx->tip_queue_tail + 1u) % TIP_QUEUE_LEN;
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
           fprintf(branches_fp, "%s -> %16llx T :: %20.2lf\n", &branches_buffer[ 0u ], x_tip->tip, x_tip->tsc);
@@ -1150,7 +1164,7 @@ void xed_process_branches(const unsigned int           tnt,
           }
           update_inst_stats(insts[ this_ctx->last_inst ].iclass);
           branches_n++;
-          xed_update_last_inst(x_tip->tip);
+          xed_update_last_inst(x_tip->tip, x_tip->tsc, x_tip->cyc_cnt);
           this_ctx->tip_queue_tail = (this_ctx->tip_queue_tail + 1u) % TIP_QUEUE_LEN;
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
           fprintf(branches_fp, "%s -> %16llx T :: %20.2lf\n", &branches_buffer[ 0u ], x_tip->tip, x_tip->tsc);
@@ -1412,11 +1426,20 @@ void xed_close(void) {
   }
 }
 
-unsigned int xed_is_enabled(const unsigned long long int addr) {
+unsigned int xed_is_enabled(const unsigned long long int addr,
+                            const double                 tsc,
+                            const unsigned long long int cyc_cnt) {
 #if defined(EN_VMLINUX) && defined(EN_VMLINUX_WIDE)
+  if (this_pgd == 0llu) {
+    fprintf(branches_fp, "Pid Unk   %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
+  } else {
+    fprintf(branches_fp, "Pid Info  %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
+  }
   return ((this_pgd == ((unsigned long long int) (perfed_pgd))) || (addr >= vm_kernel_ks)) ? (1u) : (0u);
 #else
   (void) (addr);
+  (void) (tsc);
+  (void) (cyc_cnt);
 
   return 1u;
 #endif
