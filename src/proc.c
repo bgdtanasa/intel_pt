@@ -138,6 +138,9 @@ void perfed_proc(const int perfed_pid, struct user_regs_struct* regs) {
     }
     fprintf(stdout, "====== PROC ======\n");
 
+#if defined(EN_VMLINUX)
+    parse_vmlinux();
+#endif
 #if defined(EN_PTRACE_UNWIND)
     xed_unwind_link_inst_to_dwarf();
 #endif

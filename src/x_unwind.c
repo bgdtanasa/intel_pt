@@ -7,7 +7,7 @@
 #include <string.h>
 
 #define CACHE_NO_BITS (20u)
-#define CACHE_MASK    ((1 << (CACHE_NO_BITS)) - 1u)
+#define CACHE_MASK    ((1u << (CACHE_NO_BITS)) - 1u)
 #define CACHE_LENGTH  ((CACHE_MASK) + 1u)
 
 static const inst_t*          unwind_cache[ CACHE_LENGTH ];

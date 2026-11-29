@@ -11,10 +11,6 @@
 
 #include "x_dwarf.h"
 
-#include <stdio.h>
-
-#include <sys/user.h>
-
 #if 1
 #define PRINT_XED
 #else

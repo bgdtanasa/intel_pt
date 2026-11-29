@@ -359,9 +359,6 @@ static void* perfing_main(void* args __attribute__((unused))) {
     }
     perfed_xed(perfed_pid);
     perfed_proc(perfed_pid, NULL);
-#if defined(EN_VMLINUX)
-    parse_vmlinux();
-#endif
 #if defined(EN_PMU)
     perfed_pmu(perfed_pid, perfed_cpu, perfing_fd);
 #endif

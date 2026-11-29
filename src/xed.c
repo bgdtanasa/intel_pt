@@ -1,9 +1,7 @@
 #include "xed.h"
-#include "intel_pt.h"
 #if defined(EN_PMU)
 #include "pmu.h"
 #endif
-#include "proc.h"
 #if defined(EN_PTRACE_BRK)
 #include "brk.h"
 #endif
@@ -11,15 +9,12 @@
 #include "x_unwind.h"
 #endif
 #include "kmod.h"
-#include "utils.h"
-#include "x_elf.h"
 
 #include <string.h>
 #include <errno.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
-#include <limits.h>
 
 #include <sys/types.h>
 
@@ -34,15 +29,8 @@
 #include "xed-decoded-inst-api.h"
 
 #define CACHE_NO_BITS (20u)
-#define CACHE_MASK    ((1 << (CACHE_NO_BITS)) - 1u)
+#define CACHE_MASK    ((1u << (CACHE_NO_BITS)) - 1u)
 #define CACHE_LENGTH  ((CACHE_MASK) + 1u)
-
-#define CF(eflags) ((eflags >>  0llu) & 0x01llu)
-#define PF(eflags) ((eflags >>  2llu) & 0x01llu)
-#define AF(eflags) ((eflags >>  4llu) & 0x01llu)
-#define ZF(eflags) ((eflags >>  6llu) & 0x01llu)
-#define SF(eflags) ((eflags >>  7llu) & 0x01llu)
-#define OF(eflags) ((eflags >> 11llu) & 0x01llu)
 
 #define CALL_STACK_LEN (1u * 256u)
 #define TNT_QUEUE_LEN  (1u * 1024u)
@@ -133,6 +121,8 @@ static unsigned long long int this_pgd = 0llu;
 
 static FILE*                  branches_fp;
 static unsigned long long int branches_n;
+static char                   branches_buffer[ 512u ];
+static double                 branches_tsc;
 
 static xed_chip_features_t chip_features;
 static inst_stats_t        inst_stats;
@@ -195,6 +185,28 @@ static inline __attribute__((always_inline)) void add_tip(const unsigned long lo
       fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "TIP Queue full!\n"); for (;;) {}
     }
   }
+}
+
+static inline __attribute__((always_inline)) void prepare_branches_buffer(void) {
+  static const inst_t* prev_inst = NULL;
+  const inst_t*        curr_inst;
+
+  if (this_ctx->last_inst != -1ll) {
+    prev_inst = &insts[ this_ctx->last_inst ];
+    curr_inst = &insts[ this_ctx->last_inst ];
+  } else {
+    curr_inst = prev_inst;
+  }
+
+  sprintf(&branches_buffer[ 0u ],
+          "%10llu %2u %8llx %16llx %32.32s %10s %12s",
+          branches_n,
+          ctx_idx,
+          curr_inst->addr - curr_inst->base_addr,
+          curr_inst->addr,
+          curr_inst->binary,
+          xed_category_enum_t2str(curr_inst->category),
+          xed_iclass_enum_t2str(curr_inst->iclass));
 }
 
 static void add_inst(xed_decoded_inst_t* const    xedd,
@@ -419,6 +431,38 @@ static void print_inst_stats(const unsigned long long int cyc_cnt) {
   }
 }
 
+static void parse_mapping(const mapping_t* const mapping, const unsigned long long int base_addr) {
+  const unsigned char* const inst_buffer     = ((unsigned char*) (mapping->perfing_addr));
+  const unsigned int         inst_buffer_len = ((unsigned int) (mapping->sz));
+  const unsigned char*       inst_bytes      = inst_buffer;
+
+  xed_decoded_inst_t xedd;
+  xed_error_enum_t   xed_error;
+
+  for (;;) {
+    unsigned int xed_max_inst_bytes = ((unsigned int) (&inst_buffer[ inst_buffer_len ] - inst_bytes));
+
+    if (xed_max_inst_bytes >= XED_MAX_INSTRUCTION_BYTES) {
+      xed_max_inst_bytes = XED_MAX_INSTRUCTION_BYTES;
+    }
+
+    xed_decoded_inst_zero(&xedd);
+    xed_decoded_inst_set_mode(&xedd, XED_MACHINE_MODE_LONG_64, XED_ADDRESS_WIDTH_64b);
+    xed_error = xed_decode_with_features(&xedd, inst_bytes, xed_max_inst_bytes, &chip_features);
+    if (xed_error == XED_ERROR_NONE) {
+      add_inst(&xedd, mapping->name, base_addr, mapping->addr + ((unsigned long long int) (inst_bytes - inst_buffer)));
+
+      inst_bytes += xed_decoded_inst_get_length(&xedd);
+    } else {
+      inst_bytes += 1;
+    }
+
+    if (inst_bytes >= &inst_buffer[ inst_buffer_len ]) {
+      break;
+    }
+  }
+}
+
 const char* parse_get_binary(const char* const xed_file, const unsigned int add_file) {
   for (unsigned int i = 0u; i < no_binaries; i++) {
     if (strcmp(binaries[ i ], xed_file) == 0) {
@@ -592,13 +636,6 @@ void parse_objdump(const int                    perfed_pid __attribute__((unused
     }
   }
   if (mapping != NULL) {
-    const unsigned char* const inst_buffer     = ((unsigned char*) (mapping->perfing_addr));
-    const unsigned int         inst_buffer_len = ((unsigned int) (mapping->sz));
-    const unsigned char*       inst_bytes      = inst_buffer;
-
-    xed_decoded_inst_t xedd;
-    xed_error_enum_t   xed_error;
-
 #if defined(EN_PTRACE_UNWIND)
     fprintf(stdout,
             "%32s :: %16lx %16lx %8lu :: no_binaries = %9u no_insts = %9llu no_dwarf_unwinds = %9llu\n",
@@ -620,31 +657,7 @@ void parse_objdump(const int                    perfed_pid __attribute__((unused
             no_insts);
 #endif
 
-    for (;;) {
-      unsigned int xed_max_inst_bytes = ((unsigned int) (&inst_buffer[ inst_buffer_len ] - inst_bytes));
-
-      if (xed_max_inst_bytes >= XED_MAX_INSTRUCTION_BYTES) {
-        xed_max_inst_bytes = XED_MAX_INSTRUCTION_BYTES;
-      }
-
-      xed_decoded_inst_zero(&xedd);
-      xed_decoded_inst_set_mode(&xedd, XED_MACHINE_MODE_LONG_64, XED_ADDRESS_WIDTH_64b);
-      xed_error = xed_decode_with_features(&xedd, inst_bytes, xed_max_inst_bytes, &chip_features);
-      if (xed_error == XED_ERROR_NONE) {
-        add_inst(&xedd, mapping->name, base_addr, mapping->addr + ((unsigned long long int) (inst_bytes - inst_buffer)));
-
-        inst_bytes += xed_decoded_inst_get_length(&xedd);
-      } else {
-        inst_bytes += 1;
-      }
-
-      if (inst_bytes >= &inst_buffer[ inst_buffer_len ]) {
-        break;
-      }
-      if (no_insts >= MAX_NO_INSTS) {
-        break;
-      }
-    }
+    parse_mapping(mapping, base_addr);
   } else {
     fprintf(stderr, "Unknown xed_file %s\n", xed_file); for (;;) {}
   }
@@ -655,13 +668,6 @@ void parse_vmlinux(void) {
   fprintf(stdout, "====== KERNEL ======\n");
   no_insts_vmlinux = no_insts;
   for (unsigned long i = 0lu; i < no_ks_mappings; i++) {
-    const unsigned char* const inst_buffer     = ((unsigned char*) (ks_mappings[ i ].perfing_addr));
-    const unsigned int         inst_buffer_len = ((unsigned int) (ks_mappings[ i ].sz));
-    const unsigned char*       inst_bytes      = inst_buffer;
-
-    xed_decoded_inst_t xedd;
-    xed_error_enum_t   xed_error;
-
     fprintf(stdout,
             "%32s :: %16lx %16lx %8lu :: no_binaries = %9u no_insts = %9llu\n",
             &ks_mappings[ i ].name[ 0u ],
@@ -671,34 +677,7 @@ void parse_vmlinux(void) {
             no_binaries,
             no_insts);
 
-    for (;;) {
-      unsigned int xed_max_inst_bytes = ((unsigned int) (&inst_buffer[ inst_buffer_len ] - inst_bytes));
-
-      if (xed_max_inst_bytes >= XED_MAX_INSTRUCTION_BYTES) {
-        xed_max_inst_bytes = XED_MAX_INSTRUCTION_BYTES;
-      }
-
-      xed_decoded_inst_zero(&xedd);
-      xed_decoded_inst_set_mode(&xedd, XED_MACHINE_MODE_LONG_64, XED_ADDRESS_WIDTH_64b);
-      xed_error = xed_decode_with_features(&xedd, inst_bytes, xed_max_inst_bytes, &chip_features);
-      if (xed_error == XED_ERROR_NONE) {
-        add_inst(&xedd, ks_mappings[ i ].name, ks_mappings[ i ].addr, ks_mappings[ i ].addr + ((unsigned long long int) (inst_bytes - inst_buffer)));
-
-        inst_bytes += xed_decoded_inst_get_length(&xedd);
-      } else {
-        inst_bytes += 1;
-      }
-
-      if (inst_bytes >= &inst_buffer[ inst_buffer_len ]) {
-        break;
-      }
-      if (no_insts >= MAX_NO_INSTS) {
-        break;
-      }
-    }
-    if (no_insts >= MAX_NO_INSTS) {
-      break;
-    }
+    parse_mapping(&ks_mappings[ i ], ks_mappings[ i ].addr);
   }
   fprintf(stdout, "====== KERNEL ======\n");
   fprintf(stdout, "no_insts_vmlinux = %9llu\n", no_insts_vmlinux);
@@ -878,20 +857,17 @@ void xed_process_branches(const unsigned int           tnt,
                           const unsigned long long int tip,
                           const double                 tsc,
                           const unsigned long long int cyc_cnt) {
-#if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
-  static char branches_buffer[ 512u ];
-#endif
+  tnt_t*       x_tnt = NULL;
+  const tip_t* x_tip = NULL;
 
   if (this_ctx->last_inst == -1ll) {
     return;
   }
 
-  tnt_t*       x_tnt = NULL;
-  const tip_t* x_tip = NULL;
-
   add_tnt(tnt, tnt_len, tsc, cyc_cnt);
   add_tip(tip, tsc, cyc_cnt);
 
+  branches_tsc = tsc;
   for (;;) {
     if (this_ctx->last_inst == -1ll) {
       break;
@@ -900,15 +876,7 @@ void xed_process_branches(const unsigned int           tnt,
 #if defined(PRINT_XED_BRANCHES_ONLY)
     if (insts[ this_ctx->last_inst ].cofi.type != 0u) {
 #endif
-    sprintf(&branches_buffer[ 0u ],
-            "%10llu %2u %8llx %16llx %32.32s %10s %12s",
-            branches_n,
-            ctx_idx,
-            insts[ this_ctx->last_inst ].addr - insts[ this_ctx->last_inst ].base_addr,
-            insts[ this_ctx->last_inst ].addr,
-            insts[ this_ctx->last_inst ].binary,
-            xed_category_enum_t2str(insts[ this_ctx->last_inst ].category),
-            xed_iclass_enum_t2str(insts[ this_ctx->last_inst ].iclass));
+    prepare_branches_buffer();
 #if defined(PRINT_XED_BRANCHES_ONLY)
     }
 #endif
@@ -924,7 +892,7 @@ void xed_process_branches(const unsigned int           tnt,
         fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "last_inst >= no_insts :: 0\n"); for (;;) {}
       }
 #if defined(PRINT_XED)
-      fprintf(branches_fp, "%s -> %16llx _ :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, 0.0);
+      fprintf(branches_fp, "%s -> %16llx _ :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, branches_tsc);
 #endif
     } else {
       if (this_ctx->tnt_queue_tail != this_ctx->tnt_queue_head) {
@@ -970,9 +938,10 @@ void xed_process_branches(const unsigned int           tnt,
 #endif
           }
           if (x_tnt->cyc_cnt != 0llu) {
+            branches_tsc = x_tnt->tsc;
             print_inst_stats(x_tnt->cyc_cnt);
 
-            x_tnt->tsc     = 0.0;
+            //x_tnt->tsc     = 0.0;
             x_tnt->cyc_cnt = 0llu;
           }
         } else {
@@ -1000,14 +969,14 @@ void xed_process_branches(const unsigned int           tnt,
           branches_n++;
           xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.c.addr, 0.0f, 0llu);
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
-          fprintf(branches_fp, "%s -> %16llx U :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, 0.0);
+          fprintf(branches_fp, "%s -> %16llx U :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, branches_tsc);
 #endif
         } else if (insts[ this_ctx->last_inst ].category == XED_CATEGORY_UNCOND_BR) {
           update_inst_stats(insts[ this_ctx->last_inst ].iclass);
           branches_n++;
           xed_update_last_inst(insts[ this_ctx->last_inst ].cofi.u.j.addr, 0.0f, 0llu);
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
-          fprintf(branches_fp, "%s -> %16llx U :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, 0.0);
+          fprintf(branches_fp, "%s -> %16llx U :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, branches_tsc);
 #endif
         } else {
           // What to do in this case?!
@@ -1044,9 +1013,10 @@ void xed_process_branches(const unsigned int           tnt,
               fprintf(branches_fp, "%s -> %16llx 1 :: %20.2lf\n", &branches_buffer[ 0u ], insts[ this_ctx->last_inst ].addr, x_tnt->tsc);
   #endif
               if (x_tnt->cyc_cnt != 0llu) {
+                branches_tsc = x_tnt->tsc;
                 print_inst_stats(x_tnt->cyc_cnt);
 
-                x_tnt->tsc     = 0.0;
+                //x_tnt->tsc     = 0.0;
                 x_tnt->cyc_cnt = 0llu;
               }
               continue;
@@ -1112,6 +1082,7 @@ void xed_process_branches(const unsigned int           tnt,
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
           fprintf(branches_fp, "%s -> %16llx T :: %20.2lf\n", &branches_buffer[ 0u ], x_tip->tip, x_tip->tsc);
 #endif
+          branches_tsc = x_tip->tsc;
           print_inst_stats(x_tip->cyc_cnt);
         } else {
           return;
@@ -1169,12 +1140,15 @@ void xed_process_branches(const unsigned int           tnt,
 #if defined(PRINT_XED) || defined(PRINT_XED_BRANCHES_ONLY)
           fprintf(branches_fp, "%s -> %16llx T :: %20.2lf\n", &branches_buffer[ 0u ], x_tip->tip, x_tip->tsc);
 #endif
+          branches_tsc = x_tip->tsc;
           print_inst_stats(x_tip->cyc_cnt);
 
           if ((this_iclass == XED_ICLASS_IRET) || (this_iclass == XED_ICLASS_IRETD) || (this_iclass == XED_ICLASS_IRETQ)) {
-            reset_inst_stats(cyc_cnt);
+            const unsigned long long int async_src = this_ctx->async_src;
 
-            fprintf(branches_fp, "Async   Exit :: %u :: %20.2lf %16llx %16llx\n", ctx_idx, x_tip->tsc, x_tip->tip, this_ctx->async_src);
+            reset_inst_stats(x_tip->cyc_cnt);
+
+            fprintf(branches_fp, "Async   Exit :: %u :: %20.2lf %16llx %16llx\n", ctx_idx, x_tip->tsc, x_tip->tip, async_src);
             if (this_ctx->call_stack_idx != 0u) {
               print_call_stack(branches_fp);
 
@@ -1186,9 +1160,13 @@ void xed_process_branches(const unsigned int           tnt,
             if (this_ctx->tip_queue_head != this_ctx->tip_queue_tail) {
               fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "TIP Queue async exit\n"); for (;;) {}
             }
-            if ((this_ctx->async_src != 0llu) && (this_ctx->async_src != x_tip->tip)) {
-              fprintf(branches_fp, "Async Adjust :: %u :: %20.2lf %16llx %16llx\n", ctx_idx, x_tip->tsc, x_tip->tip, this_ctx->async_src);
+            if ((async_src != 0llu) && (async_src != x_tip->tip)) {
               xed_async_reset(x_tip->tip, x_tip->tsc, x_tip->cyc_cnt, __FILE__, __LINE__);
+
+              xed_update_last_inst(x_tip->tip, x_tip->tsc, x_tip->cyc_cnt);
+              if (this_ctx->last_inst != -1ll) {
+                fprintf(branches_fp, "Async Adjust :: %u :: %20.2lf %16llx %16llx\n", ctx_idx, x_tip->tsc, x_tip->tip, async_src);
+              }
             }
 
             if (this_ctx->last_inst == -1ll) {
@@ -1433,7 +1411,7 @@ unsigned int xed_is_enabled(const unsigned long long int addr,
   if (this_pgd == 0llu) {
     fprintf(branches_fp, "Pid Unk   %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
   } else {
-    fprintf(branches_fp, "Pid Info  %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
+    //fprintf(branches_fp, "Pid Info  %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
   }
   return ((this_pgd == ((unsigned long long int) (perfed_pgd))) || (addr >= vm_kernel_ks)) ? (1u) : (0u);
 #else
