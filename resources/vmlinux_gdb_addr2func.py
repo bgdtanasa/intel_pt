@@ -1,49 +1,18 @@
 import gdb
-import re
 import sys
 import os
+
+_here = os.path.dirname(os.path.abspath(__file__))
+if _here not in sys.path:
+  sys.path.insert(0, _here)
+
+import helpers
 
 KCORE_PATH   = "/proc/kcore"
 LINUX_PATH   = os.getenv("LINUX_PATH")
 VMLINUX_PATH = os.path.join(LINUX_PATH, "vmlinux")
 SAFE_PATH    = os.path.join(LINUX_PATH, "scripts/gdb")
 GDB_PY_PATH  = os.path.join(SAFE_PATH,  "vmlinux-gdb.py")
-
-def main(idx, base_addr, addr, binary):
-  block = gdb.block_for_pc(addr)
-  sym   = gdb.execute(f"info symbol {addr:#x}", to_string = True)
-  line  = gdb.find_pc_line(addr)
-  if hasattr(line.symtab, 'filename'):
-    a   = str(line.symtab.filename) + ":" + str(line.line);
-  else:
-    a   = str("unknown") + ":" + str(line.line);
-
-  sym = sym.strip().split("in section")
-  if "+" in sym[ 0 ]:
-    sym = sym[ 0 ].split("+")
-  sym = sym[ 0 ].strip().replace(" ", "#########")
-
-  while block is not None and block.function is None:
-    block = block.superblock
-
-  if block is not None:
-    line  = gdb.find_pc_line(block.start)
-    if hasattr(line.symtab, 'filename'):
-      b   = str(line.symtab.filename) + ":" + str(line.line);
-    else:
-      b   = str("unknown") + ":" + str(line.line);
-
-    if block.function is not None:
-      function = str(block.function).strip().replace(" ", "#########")
-
-      print(f"{idx:>10} :: {hex(base_addr):>12} {hex(addr):>32} {function:>48} {function:>48} {binary} {a}")
-    else:
-      print(f"{idx:>10} :: {hex(base_addr):>12} {hex(addr):>32} {str("__UNK_FNC__"):>48} {function:>48} {binary} {a}")
-  else:
-    if "No symbol matches" in sym:
-      print(f"{idx:>10} :: {hex(base_addr):>12} {hex(addr):>32} {str("__UNK_BLK__"):>48} {str("__UNK_SYM__"):>48} {binary} {a}")
-    else:
-      print(f"{idx:>10} :: {hex(base_addr):>12} {hex(addr):>32} {str("__UNK_BLK__"):>48} {sym:>48} {binary} {a}")
 
 if __name__ == "__main__":
   sys.path.insert(0, SAFE_PATH)
@@ -63,7 +32,7 @@ if __name__ == "__main__":
     for l in f:
       w = l.split()
       if " -> " in l and "ffffffff" in w[ 3 ]:
-        main(w[ 0 ], int("0x" + w[ 2 ], 0), int("0x" + w[ 3 ], 0), w[ 4 ])
+        helpers.do_addr(w[ 0 ], int("0x" + w[ 2 ], 0), int("0x" + w[ 3 ], 0), w[ 4 ])
       else:
         print(l)
         print("Err")
