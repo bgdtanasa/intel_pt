@@ -26,7 +26,7 @@ function my_sed() {
 rm -rf objdumps/objdump.*
 rm -rf dwarfs/dwarf.*
 
-XED_KIT=xed-install-base-2025-12-04-lin-x86-64
+XED_KIT=xed-install-base-2026-12-07-lin-x86-64
 
 U=$(grep "r[-w]x[sp]" /proc/$1/maps | awk '{print $6}')
 while IFS= read -r l;

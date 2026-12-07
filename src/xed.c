@@ -98,23 +98,7 @@ unsigned int sw_util_queue_head;
 unsigned int sw_util_queue_tail;
 #endif
 
-static ctx_t        ctx[ MAX_NO_CTXS ] = {
-  [ 0u ] = {
-    .last_inst = -1ll
-  },
-  [ 1u ] = {
-    .last_inst = -1ll
-  },
-  [ 2u ] = {
-    .last_inst = -1ll
-  },
-  [ 3u ] = {
-    .last_inst = -1ll
-  },
-  [ 4u ] = {
-    .last_inst = -1ll
-  }
-};
+static ctx_t        ctx[ MAX_NO_CTXS ];
 static ctx_t*       this_ctx           = &ctx[ 0u ];
 static unsigned int ctx_idx            = 0u;
 static unsigned long long int this_pgd = 0llu;
@@ -711,6 +695,10 @@ void perfed_xed(const int perfed_pid __attribute__((unused))) {
   if (branches_fp == NULL) {
     branches_fp = stdout;
   }
+
+  for (unsigned int i = 0u; i < MAX_NO_CTXS; i++) {
+    ctx[ i ].last_inst = -1ll;
+  }
 }
 
 void xed_intel_pt_psb(const unsigned int           psb,
@@ -806,6 +794,7 @@ void xed_intel_pt_tip_disable(const double                 tsc,
 
   fprintf(branches_fp, "D :: %20.2lf %20llu\n", tsc, cyc_cnt);
 
+  xed_async_reset(0llu, tsc, cyc_cnt, __FILE__, __LINE__);
 #if defined(EN_RET_COMPRESSION)
   en_ret_compression = 0u;
 #endif
@@ -1169,9 +1158,6 @@ void xed_process_branches(const unsigned int           tnt,
               }
             }
 
-            if (this_ctx->last_inst == -1ll) {
-              xed_async_reset(x_tip->tip, x_tip->tsc, x_tip->cyc_cnt, __FILE__, __LINE__);
-            }
             if (ctx_idx >= 1u) {
               ctx_idx--;
             }
@@ -1199,9 +1185,9 @@ void xed_async_reset(const unsigned long long int tip,
     reset_call_stack();
     reset_last_inst();
   }
-  fprintf(branches_fp, "Async  Reset :: x :: %20.2lf %16llx :: %s %u\n", tsc, tip, file, line);
   ctx_idx  = 0u;
   this_ctx = &ctx[ ctx_idx ];
+  fprintf(branches_fp, "Async  Reset :: x :: %20.2lf %16llx :: %s %u\n", tsc, tip, file, line);
 }
 
 void xed_async_enter(const unsigned long long int async_src,
@@ -1216,14 +1202,20 @@ void xed_async_enter(const unsigned long long int async_src,
   if (this_ctx->tip_queue_head != this_ctx->tip_queue_tail) {
     fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "TIP Queue async enter\n"); for (;;) {}
   }
-  ctx_idx++;
-  if (ctx_idx >= MAX_NO_CTXS) {
-    fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "Full ctxs\n"); for (;;) {}
+  if (this_ctx->last_inst != -1ll) {
+    ctx_idx++;
+    if (ctx_idx >= MAX_NO_CTXS) {
+      fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "Full ctxs\n"); for (;;) {}
+    }
+    fprintf(branches_fp, "Async  Enter :: %u :: %20.2lf %16llx %16llx\n", ctx_idx, tsc, async_src, async_dst);
+  } else {
+     if (this_ctx->call_stack_idx != 0u) {
+      fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "Non-empty stack\n"); for (;;) {}
+     }
   }
   this_ctx            = &ctx[ ctx_idx ];
   this_ctx->async_src = async_src;
   this_ctx->async_dst = async_dst;
-  fprintf(branches_fp, "Async  Enter :: %u :: %20.2lf %16llx %16llx\n", ctx_idx, tsc, async_src, async_dst);
 }
 
 void xed_tsc_err(const double tsc_err) {

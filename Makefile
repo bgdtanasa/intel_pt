@@ -2,6 +2,8 @@ GREEN=$(shell printf '\033[32m')
 RED=$(shell printf '\033[31m')
 RESET=$(shell printf '\033[0m')
 
+XED_KIT=xed-install-base-2026-12-07-lin-x86-64
+
 INC_DIR=inc
 INC_SUBDIRS=$(shell find $(INC_DIR) -type d)
 INC_FLAGS=$(addprefix -I,$(INC_SUBDIRS))
@@ -15,7 +17,6 @@ SOURCES+=$(SRC_DIR)/proc.c
 SOURCES+=$(SRC_DIR)/xed.c
 SOURCES+=$(SRC_DIR)/intel_pt.c
 
-XED_KIT=xed-install-base-2025-12-04-lin-x86-64
 LIB_DIR=../xed/kits/$(XED_KIT)/lib
 
 BUILD_DIR=build
@@ -29,13 +30,13 @@ CAT=/usr/bin/cat
 CC=gcc
 
 CPP_FLAGS+=-DEN_MTC
-CPP_FLAGS+=-DEN_RET_COMPRESSION
+#CPP_FLAGS+=-DEN_RET_COMPRESSION
 CPP_FLAGS+=-DEN_VMLINUX
 CPP_FLAGS+=-DEN_VMLINUX_WIDE
 #CPP_FLAGS+=-DEN_PMU
 #CPP_FLAGS+=-DEN_PTRACE_UNWIND
 #CPP_FLAGS+=-DEN_PTRACE_BRK
-#CPP_FLAGS+=-DEN_SW_UTIL
+CPP_FLAGS+=-DEN_SW_UTIL
 
 INTEL_PT_TYPE_FILE=/sys/bus/event_source/devices/intel_pt/type
 ifneq ($(wildcard $(INTEL_PT_TYPE_FILE)),)
@@ -60,6 +61,7 @@ ifneq ($(filter -DEN_VMLINUX_WIDE, $(CPP_FLAGS)), )
 $(error -DEN_VMLINUX is not set in CPP_FLAGS)
 endif
 endif
+
 ifneq ($(filter -DEN_PMU, $(CPP_FLAGS)), )
 SOURCES+=$(SRC_DIR)/pmu.c
 endif
