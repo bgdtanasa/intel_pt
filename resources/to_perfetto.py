@@ -7,46 +7,72 @@ import dataclasses
 
 @dataclasses.dataclass
 class Slice:
-  id: str
+  pgd: str
+  line_idx: str
   cat: str
   func: str
   X: str
   Y: str
 
+@dataclasses.dataclass
+class CurrentSlice:
+  pgd: str = "0"
+  line_idx: str = ""
+  cat: str = ""
+  func: str = ""
+  X: str = ""
+  Y: str = ""
+  mismatch: bool = False
+
+  def set(self, pgd, line_idx, cat, func, X, Y, mismatch = False):
+    self.pgd      = pgd
+    self.line_idx = line_idx
+    self.cat      = cat
+    self.func     = func
+    self.X        = X
+    self.Y        = Y
+    self.mismatch = mismatch
+
+  def reset(self):
+    self.set("0", "", "", "", "", "", False)
+
 no_slices = 0
 slices    = collections.defaultdict(list)
 
-curr_async_idx = 0
-async_idx      = 0
+tsc_hz_to_us = 1.0
 
 def parse_args():
   parser = argparse.ArgumentParser(description="Generate Perfetto trace from log file")
   parser.add_argument("--log-file", type=str, help="Path to the log file")
+  parser.add_argument("--pgd", type=str, help="The perfed pgd")
   parser.add_argument("--tsc-in-hz", type=float, help="TSC frequency in Hz")
   parser.add_argument("--no-slices", type=int, help="Max no of slices")
   return parser.parse_args()
 
-def flush_slices(async_level, Y_end, tsc_hz_to_us):
+def flush_slices(slice_key, Y_end):
   global slices
+  global tsc_hz_to_us
 
-  while len(slices[ async_level ]) >= 1:
-    slice = slices[ async_level ].pop()
-    print_slice(async_level, int(slice.id), slice.cat, slice.func, float(slice.X) * tsc_hz_to_us, float(Y_end) * tsc_hz_to_us)
+  while len(slices[ slice_key ]) >= 1:
+    slice = slices[ slice_key ].pop()
+    if slice.func == "":
+      raise ValueError("Invalid function name")
+    print_slice(slice.pgd, slice_key[ 1 ], int(slice.line_idx), slice.cat, slice.func, slice.X, Y_end)
 
-def print_slice(async_level, id, cat, func, X, Y):
+def print_slice(pgd, async_idx, line_idx, cat, func, X, Y):
   global no_slices
-  global async_idx
+  global tsc_hz_to_us
 
-  if X != 0.0:
+  if X != "0.00":
     slice = json.dumps({
-      "pid": 8080,
-      "tid": 8080 + async_level,
+      "pid": int(pgd, 16) >> 12,
+      "tid": async_idx,
       "ph": "X",
-      "id": id,
+      "line_idx": line_idx,
       "cat": cat,
       "name": func,
-      "ts": X,
-      "dur": Y - X,
+      "ts": float(X) * tsc_hz_to_us,
+      "dur": (float(Y) - float(X)) * tsc_hz_to_us,
     }, indent = "  ")
     for slice_line in slice.splitlines():
       print("  " + slice_line)
@@ -54,27 +80,18 @@ def print_slice(async_level, id, cat, func, X, Y):
 
 if __name__ == "__main__":
   args = parse_args()
-
-  id   = ""
-  cat  = ""
-  inst = ""
-  func = ""
-  X    = ""
-  Y    = ""
-
-  my_flag = False
   
-  curr_func = ""
-  curr_Y    = ""
+  curr_slice     = CurrentSlice()
+  curr_pgd       = "0"
+  curr_async_idx = 0
+  curr_func      = ""
+  curr_Y         = ""
 
   file_name     = args.log_file
+  perfed_pgd    = args.pgd
   tsc_hz_to_ns  = 1e+9 / args.tsc_in_hz
   tsc_hz_to_us  = tsc_hz_to_ns  / 1e+3
   max_no_slices = args.no_slices
-
-  no_mistmatches   = 0
-  no_async_adjusts = 0
-  no_async_resets  = 0
 
   with open(f"{file_name}", "r") as file:
     print("{")
@@ -87,7 +104,9 @@ if __name__ == "__main__":
 
       if " -> " in file_line:
         a = file_line.split()
-        b = a[ 12 ].split("/")
+
+        curr_Y = a[ 11 ]
+        b      = a[ 12 ].split("/")
         if (len(b) > 1):
           curr_func = b[ -1 ]
         else:
@@ -95,133 +114,89 @@ if __name__ == "__main__":
         curr_func = curr_func.strip().replace("#########", " ")
         if "No symbol matches" in curr_func:
           curr_func = "no_symbol_matches"
-        curr_Y = a[ 11 ]
 
-        if func != "" and func != curr_func:
-          if my_flag:
-            no_mistmatches = no_mistmatches + 1
-
-            flush_slices(async_idx, curr_Y, tsc_hz_to_us)
-            Y = curr_Y
-          print_slice(curr_async_idx, int(id), cat, func, float(X) * tsc_hz_to_us, float(Y) * tsc_hz_to_us)
-
-          id   = a[ 0 ]
-          cat  = a[ 4 ]
-          inst = a[ 5 ]
-          func = curr_func
-          X    = a[ 11 ]
-          Y    = a[ 11 ]
-
-          my_flag = False
-
-        if func == "":
-          id   = a[ 0 ]
-          cat  = a[ 4 ]
-          inst = a[ 5 ]
-          func = curr_func
-          X    = a[ 11 ]
-          Y    = a[ 11 ]
-
-          my_flag = False
-        if func == curr_func:
-          id   = id
-          cat  = cat
-          inst = a[ 5 ]
-          func = func
-          X    = X
-          Y    = a[ 11 ]
-
-          if "RET" in  inst:
-            print_slice(async_idx, int(id), cat, func, float(X) * tsc_hz_to_us, float(Y) * tsc_hz_to_us)
-
-            if len(slices[ async_idx ]) == 0:
-              id   = ""
-              cat  = ""
-              inst = ""
-              func = ""
-              X    = ""
-              Y    = ""
-
-              my_flag = False
-            else:
-              slice = slices[ async_idx ].pop()
-
-              id   = slice.id
-              cat  = slice.cat
-              inst = ""
-              func = slice.func
-              X    = slice.X
-              Y    = slice.Y
-
-              my_flag = True
-          elif "CALL" in inst:
-            slices[ async_idx ].append(Slice(id, cat, func, X, Y))
-
-            id   = ""
-            cat  = ""
-            inst = ""
-            func = ""
-            X    = ""
-            Y    = ""
-
-            my_flag = False
+        if curr_slice.func != "" and curr_slice.func != curr_func:
+          if curr_slice.mismatch:
+            flush_slices((curr_slice.pgd, curr_async_idx), a[ 11 ])
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, a[ 11 ])
           else:
-            my_flag = False
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, curr_slice.Y)
+          curr_slice.set(curr_pgd, a[ 0 ], a[ 4 ], curr_func, a[ 11 ], a[ 11 ])
 
-        curr_async_idx = async_idx
+        if curr_slice.func == "":
+          curr_slice.set(curr_pgd, a[ 0 ], a[ 4 ], curr_func, a[ 11 ], a[ 11 ])
+
+        if curr_slice.func == curr_func:
+          if curr_slice.pgd == curr_pgd:
+            curr_slice.set(curr_slice.pgd, curr_slice.line_idx, curr_slice.cat, curr_slice.func, curr_slice.X, a[ 11 ])
+          else:
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, curr_slice.Y)
+            curr_slice.set(curr_pgd, a[ 0 ], a[ 4 ], curr_slice.func, a[ 11 ], a[ 11 ])
+
+          if "RET" in a[ 5 ]:
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, curr_slice.Y)
+
+            if len(slices[ (curr_pgd, curr_async_idx) ]) == 0:
+              curr_slice.reset()
+            else:
+              slice = slices[ (curr_pgd, curr_async_idx) ].pop()
+              curr_slice.set(slice.pgd, slice.line_idx, slice.cat, slice.func, slice.X, slice.Y, True)
+          elif "CALL" in a[ 5 ]:
+            slices[ (curr_pgd, curr_async_idx) ].append(Slice(curr_slice.pgd, curr_slice.line_idx, curr_slice.cat, curr_slice.func, curr_slice.X, curr_slice.Y))
+            curr_slice.reset()
+          else:
+            curr_slice.mismatch = False
       else:
+        # there cannot be two consecutive "Pid Enter" or "Pid Exit" lines
+        if "Pid Enter" in file_line or "Pid Exit" in file_line:
+          a = file_line.split()
+
+          for slice_key in sorted(list(slices), key = lambda k: k[ 1 ], reverse = True):
+            flush_slices(slice_key, a[ 4 ])
+          if curr_slice.func != "":
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, a[ 4 ])
+          curr_async_idx = 0
+
+          curr_slice.reset()
+          curr_pgd = "0" if "Pid Exit" in file_line else a[ 2 ]
+
+        # these lines generates an "Async  Reset" line
+        # these lines generates a "Pid Reset" line
         if "D :: " in file_line or "O :: " in file_line:
-          a = file_line.split()
-          curr_Y = a[ 2 ]
-
-          for async_level in sorted(list(slices), reverse = True):
-            flush_slices(async_level, curr_Y, tsc_hz_to_us)
-          if func != "":
-            print_slice(curr_async_idx, int(id), cat, func, float(X) * tsc_hz_to_us, float(curr_Y) * tsc_hz_to_us)
-          async_idx = 0
-
-          id   = ""
-          cat  = ""
-          inst = ""
-          func = ""
-          X    = ""
-          Y    = ""
-
-          my_flag = False
-        elif "Async Adjust" in file_line:
-          no_async_adjusts = no_async_adjusts + 1
-        elif "Async  Enter" in file_line:
-          async_idx = async_idx + 1
-        elif "Async   Exit" in file_line:
-          if (len(slices[ async_idx ]) > 0):
-            raise ValueError(f"Error: async_idx {async_idx} has {len(slices[ async_idx ])} slices left")
-          if async_idx > 0:
-            async_idx = async_idx - 1
-        elif "Async  Reset" in file_line:
-          no_async_resets = no_async_resets + 1
+          curr_pgd = "0"
 
           a = file_line.split()
-          curr_Y = a[ 5 ]
 
-          for async_level in sorted(list(slices), reverse = True):
-            flush_slices(async_level, curr_Y, tsc_hz_to_us)
-          if func != "":
-            print_slice(curr_async_idx, int(id), cat, func, float(X) * tsc_hz_to_us, float(curr_Y) * tsc_hz_to_us)
-          async_idx = 0
+          for slice_key in sorted(list(slices), key = lambda k: k[ 1 ], reverse = True):
+            flush_slices(slice_key, a[ 2 ])
+          if curr_slice.func != "":
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, a[ 2 ])
+          curr_async_idx = 0
 
-          id   = ""
-          cat  = ""
-          inst = ""
-          func = ""
-          X    = ""
-          Y    = ""
+          curr_slice.reset()
 
-          my_flag = False
-        else:
+        if "Async Adjust" in file_line:
           continue
+        elif "Async  Enter" in file_line:
+          a = file_line.split()
+
+          for slice_key in sorted(list(slices), key = lambda k: k[ 1 ], reverse = True):
+            flush_slices(slice_key, a[ 5 ])
+          if curr_slice.func != "":
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, a[ 5 ])
+          curr_async_idx = curr_async_idx + 1
+
+          curr_slice.reset()
+        elif "Async   Exit" in file_line:
+          a = file_line.split()
+
+          if (len(slices[ (curr_pgd, curr_async_idx) ]) > 0):
+            raise ValueError(f"Error: async_idx {curr_async_idx} has {len(slices[ (curr_pgd, curr_async_idx) ])} slices left")
+          if curr_slice.func != "":
+            print_slice(curr_slice.pgd, curr_async_idx, int(curr_slice.line_idx), curr_slice.cat, curr_slice.func, curr_slice.X, a[ 5 ])
+          if curr_async_idx > 0:
+            curr_async_idx = curr_async_idx - 1
+
+          curr_slice.reset()
     print("]")
     print("}")
-
-  print(f"no_mistmatches: {no_mistmatches}")
-  print(f"no_async_adjusts: {no_async_adjusts}")
-  print(f"no_async_resets: {no_async_resets}")
