@@ -247,7 +247,7 @@ static void add_inst(xed_decoded_inst_t* const    xedd,
       if ((XED_OPERAND_REG0 <= xed_op) && (xed_op <= XED_OPERAND_REG9)) {
         // What to do in this case?!
       } else if (xed_op == XED_OPERAND_RELBR) {
-        insts[ no_insts ].cofi.u.c.addr = addr + xed_decoded_inst_get_branch_displacement(xedd) + ((int64_t) (xedd_length));
+        insts[ no_insts ].cofi.u.c.addr = ((unsigned long long int) (((int64_t) (addr)) + xed_decoded_inst_get_branch_displacement(xedd) + ((int64_t) (xedd_length))));
       } else {
         // What to do in this case?!
       }
@@ -285,7 +285,7 @@ static void add_inst(xed_decoded_inst_t* const    xedd,
       if ((XED_OPERAND_REG0 <= xed_op) && (xed_op <= XED_OPERAND_REG9)) {
         // What to do in this case?!
       } else if (xed_op == XED_OPERAND_RELBR) {
-        insts[ no_insts ].cofi.u.j.addr = addr + xed_decoded_inst_get_branch_displacement(xedd) + ((int64_t) (xedd_length));
+        insts[ no_insts ].cofi.u.j.addr = ((unsigned long long int) (((int64_t) (addr)) + xed_decoded_inst_get_branch_displacement(xedd) + ((int64_t) (xedd_length))));
       } else {
         // What to do in this case?!
       }
@@ -503,6 +503,10 @@ void parse_dwarf(const char* const xed_file, const unsigned long long int base_a
       char* c = NULL;
 
       if (a != NULL) {
+        if (no_dwarf_unwinds >= MAX_NO_DWARF_UNWINDS) {
+          fprintf(stderr, "Not enough space to load the unwinds\n"); for (;;) {}
+        }
+
         int n = sscanf(a, "  0x%llx: CFA=R%u+%d: %[^\n]", &addr, &cfa_reg, &cfa_reg_offset, b);
 
         if (n != 4) {
@@ -584,9 +588,6 @@ reg_again:
           goto reg_again;
         }
 
-        if (no_dwarf_unwinds >= MAX_NO_DWARF_UNWINDS) {
-          fprintf(stderr, "Not enough space to load the unwinds\n"); for (;;) {}
-        }
         memcpy(&dwarf_unwinds[ no_dwarf_unwinds ].regs[ 0u ], &regs[ 0u ], sizeof(regs));
         no_dwarf_unwinds++;
       } else {
@@ -693,7 +694,7 @@ void perfed_xed(const int perfed_pid __attribute__((unused))) {
   remove("branches.log");
   branches_fp = fopen("branches.log", "w");
   if (branches_fp == NULL) {
-    branches_fp = stdout;
+    fprintf(stderr, "fopen(branches.log) failed :: %s\n", strerror(errno)); for (;;) {}
   }
 
   for (unsigned int i = 0u; i < MAX_NO_CTXS; i++) {
@@ -720,8 +721,10 @@ void xed_intel_pt_psb(const unsigned int           psb,
 
 void xed_intel_pt_ovf(const double                 tsc,
                       const unsigned long long int cyc_cnt) {
+#if defined(EN_VMLINUX_WIDE)
   fprintf(branches_fp, "Pid Reset %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
   this_pgd = 0llu;
+#endif
 
   fprintf(branches_fp, "O :: %20.2lf %20llu\n", tsc, cyc_cnt);
 
@@ -792,6 +795,11 @@ void xed_intel_pt_tip_disable(const double                 tsc,
     fflush(branches_fp); fclose(branches_fp); fprintf(stderr, "TIP Queue TIP_PGD\n"); for (;;) {}
   }
 
+#if defined(EN_VMLINUX_WIDE)
+  fprintf(branches_fp, "Pid Reset %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
+  this_pgd = 0llu;
+#endif
+
   fprintf(branches_fp, "D :: %20.2lf %20llu\n", tsc, cyc_cnt);
 
   xed_async_reset(0llu, tsc, cyc_cnt, __FILE__, __LINE__);
@@ -827,7 +835,7 @@ void xed_update_last_inst(const unsigned long long     addr,
     this_ctx->last_inst = ((signed long long) (inst - &insts[ 0u ]));
 
     if ((addr <= vm_us) && (this_pgd == 0llu)) {
-      fprintf(branches_fp, "Pid Enter %16lx :: %20.2lf %20llu\n", perfed_pgd, 0.0f, 0llu);
+      fprintf(branches_fp, "Pid Enter %16lx :: %20.2lf %20llu :: %16llx\n", perfed_pgd, tsc, cyc_cnt, addr);
       this_pgd = ((unsigned long long int) (perfed_pgd));
     }
   } else {
@@ -1259,12 +1267,12 @@ const inst_t* xed_unwind_find_inst(const unsigned long long int addr) {
     if ((insts[ m ].addr <= addr) && (addr <= insts[ m ].addr + insts[ m ].length - 1llu)) {
 #if defined(EN_VMLINUX)
       if (addr >= vm_kernel_ks) {
-        unwind_cache_ks[ addr & CACHE_MASK ] = &insts[ m ];
+        unwind_cache_ks[ insts[ m ].addr & CACHE_MASK ] = &insts[ m ];
       } else {
-        unwind_cache_us[ addr & CACHE_MASK ] = &insts[ m ];
+        unwind_cache_us[ insts[ m ].addr & CACHE_MASK ] = &insts[ m ];
       }
 #else
-      unwind_cache_us[ addr & CACHE_MASK ] = &insts[ m ];
+      unwind_cache_us[ insts[ m ].addr & CACHE_MASK ] = &insts[ m ];
 #endif
 
       return &insts[ m ];
@@ -1289,12 +1297,12 @@ void xed_unwind(const double tsc) {
   }
 
   if (tsc >= ptrace_tsc) {
-    fprintf(branches_fp, "PT :: %20.2lf %6u\n", ptrace_tsc, unwind_queue_tail); unwind_insts->ptrace_tsc = ULLONG_MAX;
+    fprintf(branches_fp, "PT :: %20.2lf %6u\n", ptrace_tsc, unwind_queue_tail); unwind_insts->ptrace_tsc = 0xFFFFFFFFFFFFFFFFllu;
   }
   if (tsc >= attach_tsc) {
     extern char perfed_name[ ];
 
-    fprintf(branches_fp, "AT :: %20.2lf %6u\n", attach_tsc, unwind_queue_tail); unwind_insts->attach_tsc = ULLONG_MAX;
+    fprintf(branches_fp, "AT :: %20.2lf %6u\n", attach_tsc, unwind_queue_tail); unwind_insts->attach_tsc = 0xFFFFFFFFFFFFFFFFllu;
     fprintf(branches_fp,
             "%s\t%d [%03d] %20.2lf: cpu-clock: %6u %6u\n",
             &perfed_name[ 0u ],
@@ -1312,9 +1320,9 @@ void xed_unwind(const double tsc) {
               inst->addr - inst->base_addr,
               inst->binary,
               inst->binary,
-              inst->dwarf_unwind->addr - inst->dwarf_unwind->base_addr);
+              (inst->dwarf_unwind != NULL) ? (inst->dwarf_unwind->addr - inst->dwarf_unwind->base_addr) : (0llu));
     }
-    fprintf(branches_fp, "DT :: %20.2lf %6u\n", detach_tsc, unwind_queue_tail); unwind_insts->detach_tsc = ULLONG_MAX;
+    fprintf(branches_fp, "DT :: %20.2lf %6u\n", detach_tsc, unwind_queue_tail); unwind_insts->detach_tsc = 0xFFFFFFFFFFFFFFFFllu;
 
     memset(unwind_insts, 0, sizeof(unwind_insts_t));
     unwind_queue_tail = (unwind_queue_tail + 1u) % UNWIND_QUEUE_LEN;
@@ -1334,7 +1342,7 @@ const dwarf_unwind_t* xed_unwind_find_dwarf(const unsigned long long int addr) {
     m = (a + b) / 2ll;
 
     x = dwarf_unwinds[ m + 0 ].addr;
-    y = dwarf_unwinds[ m + 1 ].addr;
+    y = (m < b) ? (dwarf_unwinds[ m + 1 ].addr) : (0xFFFFFFFFFFFFFFFFllu);
     if ((x <= addr) && (addr < y)) {
       return &dwarf_unwinds[ m ];
     } else if (x < addr) {
@@ -1401,9 +1409,9 @@ unsigned int xed_is_enabled(const unsigned long long int addr,
                             const unsigned long long int cyc_cnt) {
 #if defined(EN_VMLINUX) && defined(EN_VMLINUX_WIDE)
   if (this_pgd == 0llu) {
-    fprintf(branches_fp, "Pid Unk   %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
+    fprintf(branches_fp, "Pid Unk   %16llx :: %20.2lf %20llu :: %16llx\n", this_pgd, tsc, cyc_cnt, addr);
   } else {
-    //fprintf(branches_fp, "Pid Info  %16llx :: %20.2lf %20llu\n", this_pgd, tsc, cyc_cnt);
+    //fprintf(branches_fp, "Pid Info  %16llx :: %20.2lf %20llu :: %16llx\n", this_pgd, tsc, cyc_cnt, addr);
   }
   return ((this_pgd == ((unsigned long long int) (perfed_pgd))) || (addr >= vm_kernel_ks)) ? (1u) : (0u);
 #else

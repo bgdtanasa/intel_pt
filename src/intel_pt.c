@@ -209,7 +209,6 @@ static const char*           intel_pt_pkt_names[ ] = {
 static intel_pt_pkt_t        intel_pt_pkt_hist[ INTEL_PT_PKT_HISTORY ];
 static unsigned int          intel_pt_pkt_hist_idx;
 static intel_pt_pkt_t*       last_intel_pt_pkt;
-static const intel_pt_pkt_t* last_intel_pt_pkt_ovf;
 static const intel_pt_pkt_t* last_intel_pt_pkt_ptw;
 
 static unsigned long long int last_ip;
@@ -290,7 +289,6 @@ static inline __attribute__((always_inline)) unsigned int is_timing_event(const 
 static unsigned int is_ovf_event(const unsigned long long int ip __attribute__((unused))) {
   intel_pt_pkt_t* intel_pt_pkt = NULL;
 
-  last_intel_pt_pkt_ovf = NULL;
   for (unsigned int i = 1u; i < INTEL_PT_PKT_HISTORY; i++) {
     const unsigned int j = (INTEL_PT_PKT_HISTORY + intel_pt_pkt_hist_idx - i) % INTEL_PT_PKT_HISTORY;
 
@@ -320,7 +318,6 @@ static unsigned int is_ovf_event(const unsigned long long int ip __attribute__((
       } else {
         fprintf(stderr, "is_ovf_event: unexpected packet type :: %d\n", intel_pt_pkt->type); for (;;) {}
       }
-      last_intel_pt_pkt_ovf = &intel_pt_pkt_hist[ j ];
       return 1u;
     } else {
       return 0u;
@@ -515,7 +512,7 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
   }
 
   if (tsc_approx_en == 1u) {
-    tsc_approx_ref      = (cbr_factor != 0.0) ? (tsc_ref + tsc_approx_ctc + ((double) (tsc_approx_cyc * base_factor)) / ((double) (cbr_factor))) : (0.0);
+    tsc_approx_ref      = (cbr_factor != 0.0) ? (tsc_ref + tsc_approx_ctc + ((double) (tsc_approx_cyc)) * base_factor / cbr_factor) : (0.0);
     tsc_approx_err      = (tsc_approx_ref < tsc_approx_ref_prev) ? (tsc_approx_ref - tsc_approx_ref_prev) : (0.0);
     tsc_approx_ref_prev = tsc_approx_ref;
 
@@ -696,13 +693,13 @@ static unsigned long long int ip_decode(const volatile unsigned char** x,
     if ((xed_is_enabled(ip, tsc_approx_ref, cyc_cnt_ref) == 1u) && (ip != 0llu) && (xed_unwind_find_inst(ip) == NULL)) {
       print_intel_pt_bytes(x_p, n_p, n_orig);
       print_intel_pt_pkts();
-      fprintf(stderr, "ip_decode error :: 0 ip_bytes = %u ip = %16llx last_ip = %16llx\n", ip_bytes, ip, last_ip); for (;;) { }
+      fprintf(stderr, "ip_decode error :: 0 ip_bytes = %u ip = %16llx last_ip = %16llx\n", ip_bytes, ip, last_ip); for (;;) {}
     }
     last_intel_pt_pkt->v.ip = ip;
 
     last_ip = ip;
   } else if (last_ip_update == 2u) {
-    fprintf(stderr, "ip_decode error :: 1 ip_bytes = %u n = %llu\n", ip_bytes, n_p); for (;;) { }
+    fprintf(stderr, "ip_decode error :: 1 ip_bytes = %u n = %llu\n", ip_bytes, n_p); for (;;) {}
   }
   *x = x_p;
   *n = n_p;
@@ -743,15 +740,15 @@ static unsigned long long int ip_decode(const volatile unsigned char** x,
         xed_process_branches(0u, 0u, ip, tsc_approx_ref, cyc_cnt_ref);
       }
     } else if (pkt_type == INTEL_PT_PKT_TIP_PGD) {
-      fprintf(stderr, "ip_decode error :: 2 ip = %16llx pkt_type = %3d\n", ip, pkt_type); for (;;) { }
+      fprintf(stderr, "ip_decode error :: 2 ip = %16llx pkt_type = %3d\n", ip, pkt_type); for (;;) {}
     } else {
-      fprintf(stderr, "ip_decode error :: 3 ip = %16llx pkt_type = %3d\n", ip, pkt_type); for (;;) { }
+      fprintf(stderr, "ip_decode error :: 3 ip = %16llx pkt_type = %3d\n", ip, pkt_type); for (;;) {}
     }
   } else {
     xed_intel_pt_tip_disable(tsc_approx_ref, cyc_cnt_ref);
 
     if (pkt_type != INTEL_PT_PKT_TIP_PGD) {
-      fprintf(stderr, "ip_decode error :: 4 ip = %16llx pkt_type = %3d\n", ip, pkt_type); for (;;) { }
+      fprintf(stderr, "ip_decode error :: 4 ip = %16llx pkt_type = %3d\n", ip, pkt_type); for (;;) {}
     }
   }
 
@@ -766,8 +763,9 @@ static unsigned long long int intel_pt_decode_online(const volatile unsigned cha
 #else
                                                      const unsigned long long int     h __attribute__((unused)),
                                                      volatile unsigned long long int* h_p __attribute__((unused))) {
-  const perfed_status_t prev_perfed_status = perfed_status;
 #endif
+  const perfed_status_t prev_perfed_status     = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
+  perfed_status_t       expected_perfed_status = PERFED_STATUS_RUNNING_DECODING;
 #if defined(INTEL_PT_DBG)
   const volatile unsigned char* x_orig = x;
 #endif
@@ -777,7 +775,7 @@ static unsigned long long int intel_pt_decode_online(const volatile unsigned cha
   const volatile unsigned short int* x_16;
   const volatile unsigned char*      x_8;
 
-  perfed_status = PERFED_STATUS_RUNNING_DECODING;
+  __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING_DECODING, __ATOMIC_RELEASE);
 decode_again:
   if (n >= 1llu) {
     if (perfed_status != PERFED_STATUS_RUNNING_DECODING) {
@@ -803,13 +801,13 @@ decode_again:
 
       print_intel_pt_bytes(x, n, n_orig);
       print_intel_pt_pkts();
-      fprintf(stderr, "0 intel_pt_decode error\n"); for (;;) { }
+      fprintf(stderr, "0 intel_pt_decode error\n"); for (;;) {}
     }
 #endif
 
-    x_32 = ((volatile unsigned int*) (x));
-    x_16 = ((volatile unsigned short int*) (x));
-    x_8  = ((volatile unsigned char*) (x));
+    x_32 = ((const volatile unsigned int*) (x));
+    x_16 = ((const volatile unsigned short int*) (x));
+    x_8  = ((const volatile unsigned char*) (x));
 
     if ((n >= 4llu) && (*x_32 == PSB)) {
       last_ip = 0llu;
@@ -830,6 +828,9 @@ decode_again:
     if ((n >= 2llu) && (*x_16 == OVF)) {
       // An OVF always ends a PSB+
       last_psb = 0u;
+
+      // An OVF may discard the FUP binded to PTW
+      last_ptw_fup = 0u;
 
       // An OVF always ends a BBP
       last_bbp      = 0u;
@@ -874,7 +875,7 @@ decode_again:
     }
     if ((n >= 8llu) && (*x_16 == LONG_TNT)) {
 //#if defined(INTEL_PT_PRINT)
-      fprintf(stdout, "LONG_TNT      = %20u\n", 0u); for (;;) { }
+      fprintf(stdout, "LONG_TNT      = %20u\n", 0u); for (;;) {}
 //#endif
 
       record_intel_pt_pkt(INTEL_PT_PKT_LONG_TNT, 0llu, cyc_cnt_ref, x, n);
@@ -916,10 +917,10 @@ decode_again:
           fprintf(stdout, "FC CYC_CNT    = %20llx\n", tsc_ref_cyc_cnt);
 #endif
         } else {
-          fprintf(stderr, "tsc_mtc error 0!\n"); for (;;) { }
+          fprintf(stderr, "tsc_mtc error 0!\n"); for (;;) {}
         }
       } else {
-          fprintf(stderr, "tsc_mtc error 1!\n"); for (;;) { }
+          fprintf(stderr, "tsc_mtc error 1!\n"); for (;;) {}
       }
 
       if (pkt != NULL) {
@@ -938,10 +939,10 @@ decode_again:
       last_bbp_sz   = (((unsigned int) (x[ 2u ])) >> 7u) & 0x01u;
 
       if ((last_bbp_type != 0x04u) && (last_bbp_type != 0x05u)) {
-        fprintf(stderr, "BBP TYPE      = %20u\n", last_bbp_type); for (;;) { }
+        fprintf(stderr, "BBP TYPE      = %20u\n", last_bbp_type); for (;;) {}
       }
       if (last_bbp_sz == 1u) {
-        fprintf(stderr, "BBP SZ        = %20u\n", last_bbp_sz); for (;;) { }
+        fprintf(stderr, "BBP SZ        = %20u\n", last_bbp_sz); for (;;) {}
       }
 
 #if defined(INTEL_PT_PRINT)
@@ -1105,7 +1106,7 @@ decode_again:
                                          (((unsigned long long int) (x[ 2u ])) <<  8llu) |
                                          (((unsigned long long int) (x[ 1u ])) <<  0llu);
 
-      tsc_ref         = tsc;
+      tsc_ref         = ((double) (tsc));
       tsc_ref_ctc_ovf = 0llu;
       tsc_ref_ctc     = 0llu;
       tsc_ref_fc      = 0llu;
@@ -1116,7 +1117,7 @@ decode_again:
 #endif
 
       record_intel_pt_pkt(INTEL_PT_PKT_TSC, tsc, cyc_cnt_ref, x, n);
-      xed_intel_pt_tsc(tsc, cyc_cnt_ref);
+      xed_intel_pt_tsc(((double) (tsc)), cyc_cnt_ref);
       x += 8llu;
       n -= 8llu;
       goto decode_again;
@@ -1135,7 +1136,7 @@ decode_again:
         fprintf(stdout, "FUP BEP       = %20llx\n", fup);
 #endif
 
-        xed_intel_pt_bip_fup(bip_ip, fup, bip_tsc, bip_pmu_mask, bip_mem_access_addr);
+        xed_intel_pt_bip_fup(bip_ip, fup, ((double) (bip_tsc)), bip_pmu_mask, bip_mem_access_addr);
         bip_ip       = 0llu;
         bip_pmu_mask = 0llu;
         bip_tsc      = 0llu;
@@ -1258,7 +1259,7 @@ cyc_again:
             goto cyc_again;
           }
         } else {
-          fprintf(stderr, "cyc error\n"); for (;;) { }
+          fprintf(stderr, "cyc error\n"); for (;;) {}
         }
       }
       cyc_cnt_ref += cyc;
@@ -1267,6 +1268,10 @@ cyc_again:
       goto decode_again;
     }
     if ((n >= 1llu) && (((*x_8) & SHORT_TNT_MASK) == SHORT_TNT)) {
+      if ((*x_8) == 0x02u) {
+        fprintf(stderr, "Invalid SHORT_TNT"); for (;;) {}
+      }
+
       unsigned int       p_one     = 0u;
       const unsigned int short_tnt = ((unsigned int) (x[ 0u ]));
 
@@ -1295,10 +1300,10 @@ cyc_again:
   if (n >= 1llu) {
     print_intel_pt_bytes(x, n, n_orig);
     print_intel_pt_pkts();
-    fprintf(stderr, "1 intel_pt_decode error\n"); for (;;) { }
+    fprintf(stderr, "1 intel_pt_decode error\n"); for (;;) {}
   }
 
-  perfed_status = prev_perfed_status;
+  __atomic_compare_exchange_n(&perfed_status, &expected_perfed_status, prev_perfed_status, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
   return n;
 }
 
@@ -1336,7 +1341,7 @@ void intel_pt_enable(const int intel_pt_fd) {
     intel_pt_fp = fopen("intel_pt.bin", "w+");
     if (intel_pt_fp != NULL) {
     } else {
-      fprintf(stderr, "fopen %s\n", strerror(errno)); for (;;) {}
+      fprintf(stderr, "fopen(intel_pt.bin) failed :: %s\n", strerror(errno)); for (;;) {}
     }
 #endif
   }

@@ -43,6 +43,7 @@ tsc_hz_to_us = 1.0
 
 def parse_args():
   parser = argparse.ArgumentParser(description="Generate Perfetto trace from log file")
+  parser.add_argument("--vmlinux-wide", action="store_true", help="Wide vmlinux")
   parser.add_argument("--log-file", type=str, help="Path to the log file")
   parser.add_argument("--pgd", type=str, help="The perfed pgd")
   parser.add_argument("--tsc-in-hz", type=float, help="TSC frequency in Hz")
@@ -63,7 +64,11 @@ def print_slice(pgd, async_idx, line_idx, cat, func, X, Y):
   global no_slices
   global tsc_hz_to_us
 
-  if X != "0.00":
+  X = float(X)
+  Y = float(Y)
+  if Y < X:
+    Y = X
+  if X != 0.0:
     slice = json.dumps({
       "pid": int(pgd, 16) >> 12,
       "tid": async_idx,
@@ -71,8 +76,8 @@ def print_slice(pgd, async_idx, line_idx, cat, func, X, Y):
       "line_idx": line_idx,
       "cat": cat,
       "name": func,
-      "ts": float(X) * tsc_hz_to_us,
-      "dur": (float(Y) - float(X)) * tsc_hz_to_us,
+      "ts": X * tsc_hz_to_us,
+      "dur": (Y - X) * tsc_hz_to_us,
     }, indent = "  ")
     for slice_line in slice.splitlines():
       print("  " + slice_line)
@@ -80,13 +85,14 @@ def print_slice(pgd, async_idx, line_idx, cat, func, X, Y):
 
 if __name__ == "__main__":
   args = parse_args()
-  
+
   curr_slice     = CurrentSlice()
   curr_pgd       = "0"
   curr_async_idx = 0
   curr_func      = ""
   curr_Y         = ""
 
+  vmlinux_wide  = args.vmlinux_wide
   file_name     = args.log_file
   perfed_pgd    = args.pgd
   tsc_hz_to_ns  = 1e+9 / args.tsc_in_hz
@@ -95,6 +101,7 @@ if __name__ == "__main__":
 
   with open(f"{file_name}", "r") as file:
     print("{")
+    print("\"vmlinux_wide\": " + "\"" + str(vmlinux_wide) + "\",")
     print("\"logFile\": " + "\"" + os.path.abspath(file_name) + "\",")
     print("\"displayTimeUnit\": \"ns\",")
     print("\"traceEvents\": [")
@@ -163,7 +170,8 @@ if __name__ == "__main__":
         # these lines generates an "Async  Reset" line
         # these lines generates a "Pid Reset" line
         if "D :: " in file_line or "O :: " in file_line:
-          curr_pgd = "0"
+          if vmlinux_wide:
+            curr_pgd = "0"
 
           a = file_line.split()
 

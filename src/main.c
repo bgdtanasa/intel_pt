@@ -52,6 +52,9 @@
 #endif
 #define CLOCK_TSC (20)
 
+#if !defined(INTEL_PT_TYPE)
+#error "INTEL_PT_TYPE is not defined"
+#endif
 // /sys/bus/event_source/devices/intel_pt/format/*
 #define INTEL_PT_CONFIG_PT         ((__u64) (1llu <<  0llu))
 #define INTEL_PT_CONFIG_CYC        ((__u64) (1llu <<  1llu))
@@ -169,10 +172,10 @@ typedef struct {
       __u64 ino_generation;
     } s_1;
     struct {
-      __u8 build_id_size;
-      __u8 __reserved_1;
-      __u8 __reserved_2;
-      __u8 build[ 20u ];
+      __u8  build_id_size;
+      __u8  __reserved_1;
+      __u16 __reserved_2;
+      __u8  build[ 20u ];
     } s_2;
   } u;
   __u32       prot;
@@ -407,7 +410,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
 #pragma GCC diagnostic ignored "-Wzero-length-bounds"
 #pragma GCC diagnostic ignored "-Wstringop-overread"
             case PERF_RECORD_MMAP2: {
-              if (perf_record->record_mmap2.id.tid != ((__u32) (perfed_pid))) {
+              if (perf_record->record_mmap2.tid != ((__u32) (perfed_pid))) {
                 break;
               }
 
@@ -457,7 +460,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
                 aux_util_max = aux_util;
               }
 #if defined(EN_PTRACE_UNWIND)
-              if ((perfed_status == PERFED_STATUS_RUNNING) && (intel_pt_status == INTEL_PT_STATUS_ENABLE) && (unwind_queue[ unwind_queue_head ].no_insts == 0u)) {
+              if ((__atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE) == PERFED_STATUS_RUNNING) && (intel_pt_status == INTEL_PT_STATUS_ENABLE) && (unwind_queue[ unwind_queue_head ].no_insts == 0u)) {
                 long ret;
 
                 perfed_ptrace_tsc = read_tsc();
@@ -812,7 +815,7 @@ static void perfed_setup(void) {
                  PROT_READ | PROT_WRITE,
                  MAP_SHARED,
                  perfing_fd,
-                 perf_metadata->aux_offset);
+                 ((off_t) (perf_metadata->aux_offset)));
         if (p != MAP_FAILED) {
           perfed_msr();
 
@@ -848,14 +851,14 @@ static void sig_action_SIGSEGV(int sig_no __attribute__((unused)), siginfo_t* si
 static void sig_action_SIGINT(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
   fprintf(stdout, "SIG = %s\n", "Ctrl + C");
 
-  perfed_status = PERFED_STATUS_SIG_INT;
+  __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_INT, __ATOMIC_RELEASE);
 }
 
 static void sig_action_SIGRT(int sig_no, siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
   if (sig_no == SIGRTMIN + 0) {
     fprintf(stdout, "SIG = %s\n", "New executable mapping");
 
-    perfed_status = PERFED_STATUS_SIG_NEW_EXEC_MAPPING;
+    __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_NEW_EXEC_MAPPING, __ATOMIC_RELEASE);
   } else if (sig_no == SIGRTMIN + 1) {
     fprintf(stdout, "SIG = %s\n", "New possible stack");
   } else if (sig_no == SIGRTMAX) {
