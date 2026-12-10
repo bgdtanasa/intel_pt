@@ -771,12 +771,27 @@ void xed_intel_pt_bip_fup(const unsigned long long int a,
                           const unsigned long long int pmu_mask,
                           const unsigned long long int mem_addr) {
 #if defined(EN_PMU)
-  pmu_info(pmu_mask, branches_fp);
-#else
-  (void) (pmu_mask);
-#endif
+  for (unsigned long long int i = 0llu; i < 64llu; i++) {
+    if (pmu_mask & (1llu << i)) {
+      const pmu_t* const pmu = get_pmu(i);
 
-  fprintf(branches_fp, "F :: %20.2lf :: %16llx -> %16llx MEM = %16llx\n", tsc, a, b, mem_addr);
+      fprintf(branches_fp,
+              "PMU_%u :: %20.2lf :: INST %16llx %16llx :: DATA %16llx :: %04llx\n",
+              pmu->precise_ip,
+              tsc,
+              a,
+              b,
+              mem_addr,
+              pmu->config);
+    }
+  }
+#else
+  (void) (a);
+  (void) (b);
+  (void) (tsc);
+  (void) (pmu_mask);
+  (void) (mem_addr);
+#endif
 }
 
 void xed_intel_pt_ptw_fup(const unsigned long long int ip,

@@ -47,10 +47,9 @@
 #define TASK_COMM_LEN (128u)
 #endif
 
-#if defined(CLOCK_TSC)
-#undef CLOCK_TSC
+#if !defined(PERF_ATTR_CLOCK_ID)
+#error "PERF_ATTR_CLOCK_ID is not defined"
 #endif
-#define CLOCK_TSC (20)
 
 #if !defined(INTEL_PT_TYPE)
 #error "INTEL_PT_TYPE is not defined"
@@ -747,8 +746,7 @@ static void perfed_setup(void) {
     perf_attrs.type           = ((__u32) (INTEL_PT_TYPE));
     perf_attrs.size           = sizeof(struct perf_event_attr);
     perf_attrs.config         = INTEL_PT_CONFIG;
-    //perf_attrs.sample_period  = 10llu;
-    perf_attrs.sample_freq    = 2500llu;
+    perf_attrs.sample_period  = 1llu;
     perf_attrs.sample_type    = PERF_SAMPLE_IP   |
                                 PERF_SAMPLE_TID  |
                                 PERF_SAMPLE_TIME |
@@ -766,7 +764,6 @@ static void perfed_setup(void) {
     //perf_attrs.exclude_idle   = 1;
     perf_attrs.mmap           = 1;
     perf_attrs.comm           = 1;
-    perf_attrs.freq           = 1;
     perf_attrs.precise_ip     = 3;
     perf_attrs.mmap_data      = 1;
     perf_attrs.sample_id_all  = 1;
@@ -784,7 +781,7 @@ static void perfed_setup(void) {
     perf_attrs.bpf_event      = 1;
     //perf_attrs.aux_output     = 1;
     perf_attrs.text_poke      = 1;
-    perf_attrs.clockid        = CLOCK_TSC;
+    perf_attrs.clockid        = ((__s32) (PERF_ATTR_CLOCK_ID));
     perf_attrs.aux_watermark  = ONE_MB;
 
     perfing_fd = syscall(SYS_perf_event_open,

@@ -1,0 +1,57 @@
+From 8fab5a13a3e5e4f483a9e3ac546c7d8650713ab1 Mon Sep 17 00:00:00 2001
+From: Bogdan Tanasa <etnsbgd@gmail.com>
+Date: Thu, 10 Dec 2026 23:32:14 +0100
+Subject: [PATCH] pmu fix
+
+---
+ arch/x86/events/core.c | 2 ++
+ kernel/events/core.c   | 4 ++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/arch/x86/events/core.c b/arch/x86/events/core.c
+index 8b3ea0adb..ae0d26d23 100644
+--- a/arch/x86/events/core.c
++++ b/arch/x86/events/core.c
+@@ -2779,8 +2779,10 @@ static int x86_pmu_check_period(struct perf_event *event, u64 value)
+ 
+ static int x86_pmu_aux_output_match(struct perf_event *event)
+ {
++#if 0
+ 	if (!(pmu.capabilities & PERF_PMU_CAP_AUX_OUTPUT))
+ 		return 0;
++#endif
+ 
+ 	if (x86_pmu.aux_output_match)
+ 		return x86_pmu.aux_output_match(event);
+diff --git a/kernel/events/core.c b/kernel/events/core.c
+index 624fa342e..f882804c7 100644
+--- a/kernel/events/core.c
++++ b/kernel/events/core.c
+@@ -2312,9 +2312,11 @@ static int perf_get_aux_event(struct perf_event *event,
+ 	if (event->attr.aux_output && event->attr.aux_sample_size)
+ 		return 0;
+ 
++#if 0
+ 	if (event->attr.aux_output &&
+ 	    !perf_aux_output_match(event, group_leader))
+ 		return 0;
++#endif
+ 
+ 	if ((event->attr.aux_pause || event->attr.aux_resume) &&
+ 	    !(group_leader->pmu->capabilities & PERF_PMU_CAP_AUX_PAUSE))
+@@ -13507,10 +13509,12 @@ perf_event_alloc(struct perf_event_attr *attr, int cpu,
+ 	if (pmu->task_ctx_nr == perf_invalid_context && (task || cgroup_fd != -1))
+ 		return ERR_PTR(-EINVAL);
+ 
++#if 0
+ 	if (event->attr.aux_output &&
+ 	    (!(pmu->capabilities & PERF_PMU_CAP_AUX_OUTPUT) ||
+ 	     event->attr.aux_pause || event->attr.aux_resume))
+ 		return ERR_PTR(-EOPNOTSUPP);
++#endif
+ 
+ 	if (event->attr.aux_pause && event->attr.aux_resume)
+ 		return ERR_PTR(-EINVAL);
+-- 
+2.43.0
+

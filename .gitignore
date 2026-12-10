@@ -22,6 +22,7 @@ kmod/modules*
 
 myperf
 myperf.map
+branches.json
 branches.log*
 unwind.log*
 intel_pt.bin

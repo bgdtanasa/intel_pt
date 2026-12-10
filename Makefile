@@ -6,7 +6,7 @@ XED_KIT=xed-install-base-2026-12-07-lin-x86-64
 
 INC_DIR=inc
 INC_SUBDIRS=$(shell find $(INC_DIR) -type d)
-INC_FLAGS=$(addprefix -I,$(INC_SUBDIRS))
+INC_FLAGS+=$(addprefix -I,$(INC_SUBDIRS))
 INC_FLAGS+=-I../xed/kits/$(XED_KIT)/include/xed
 
 SRC_DIR=src
@@ -32,11 +32,11 @@ CC=gcc
 CPP_FLAGS+=-DEN_MTC
 #CPP_FLAGS+=-DEN_RET_COMPRESSION
 CPP_FLAGS+=-DEN_VMLINUX
-CPP_FLAGS+=-DEN_VMLINUX_WIDE
-#CPP_FLAGS+=-DEN_PMU
+#CPP_FLAGS+=-DEN_VMLINUX_WIDE
+CPP_FLAGS+=-DEN_PMU
 #CPP_FLAGS+=-DEN_PTRACE_UNWIND
 #CPP_FLAGS+=-DEN_PTRACE_BRK
-CPP_FLAGS+=-DEN_SW_UTIL
+#CPP_FLAGS+=-DEN_SW_UTIL
 #CPP_FLAGS+=-DEN_INTEL_PT_ONLINE
 
 INTEL_PT_TYPE_FILE=/sys/bus/event_source/devices/intel_pt/type
@@ -64,6 +64,19 @@ endif
 endif
 
 ifneq ($(filter -DEN_PMU, $(CPP_FLAGS)), )
+$(info -DEN_PMU is set in CPP_FLAGS)
+
+$(info $(RESET))
+PERF_ATTR_TYPE_FILE=/sys/bus/event_source/devices/cpu_atom/type
+ifneq ($(wildcard $(PERF_ATTR_TYPE_FILE)),)
+PERF_ATTR_TYPE=$(shell $(CAT) $(PERF_ATTR_TYPE_FILE))u
+else
+$(error $(RED)$(PERF_ATTR_TYPE) not found$(RESET))
+endif
+$(info PERF_ATTR_TYPE_FILE=$(PERF_ATTR_TYPE_FILE))
+$(info PERF_ATTR_TYPE=$(PERF_ATTR_TYPE))
+$(info $(GREEN))
+
 SOURCES+=$(SRC_DIR)/pmu.c
 endif
 ifneq ($(filter -DEN_PTRACE_UNWIND, $(CPP_FLAGS)), )
@@ -77,6 +90,7 @@ endif
 $(info $(RESET))
 
 CFLAGS=$(INC_FLAGS) $(CPP_FLAGS) -flto -Wno-unused-result -m64 -mavx -pedantic -Wall -Wextra -O3 -ggdb -std=gnu99 -D_GNU_SOURCE -MMD -MP
+#CFLAGS+=-Wcast-qual -Wsign-conversion -Wshadow
 #CFLAGS+=-fsanitize=leak
 #CFLAGS+=-fsanitize=address
 #CFLAGS+=-fsanitize=undefined
@@ -95,7 +109,11 @@ $(OBJECTS): $(MAKEFILE_LIST)
 $(TARGET): $(OBJECTS)
 	$(LINK.c) $^ -flto -ggdb -L$(LIB_DIR) -lxed -o $@
 
-$(BUILD_DIR)/main.o: CPP_FLAGS+=-DINTEL_PT_TYPE=$(INTEL_PT_TYPE)
+$(BUILD_DIR)/main.o: CPP_FLAGS+=-DINTEL_PT_TYPE=$(INTEL_PT_TYPE) -DPERF_ATTR_CLOCK_ID=20
+
+ifneq ($(filter -DEN_PMU, $(CPP_FLAGS)), )
+$(BUILD_DIR)/pmu.o: CPP_FLAGS+=-DPERF_ATTR_TYPE=$(PERF_ATTR_TYPE) -DPERF_ATTR_CLOCK_ID=20
+endif
 
 .PHONY: clean
 clean:

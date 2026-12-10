@@ -77,6 +77,7 @@ echo "Generating the addr2line.* files ... Done"
 sort -n -k 1 addr2lines/addr2line.* -o addr2lines/addr2line.${PID}.0
 paste <(awk '{printf("%10s %2s %8s %16s -> %18s %15s %20s\n", $1, $2, $3, $4, $9, $7, $12)}' ${LOG_FILE_PATH}) <(awk '{printf("%48s %32s %s\n", $6, $7, $8)}' addr2lines/addr2line.${PID}.0) > addr2lines/addr2line.${PID}.1
 wc -l addr2lines/addr2line.${PID}.0
+wc -l addr2lines/addr2line.${PID}.1
 U=$(wc -l addr2lines/addr2line.${PID}.1 | awk '{print $1}')
 V=$(wc -l ${LOG_FILE_PATH} | awk '{print $1}')
 if [[ "${U}" == "${V}" ]];

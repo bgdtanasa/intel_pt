@@ -83,6 +83,26 @@ def print_slice(pgd, async_idx, line_idx, cat, func, X, Y):
       print("  " + slice_line)
     no_slices += 1
 
+def print_pmu_event(pgd, async_idx, X, inst_from, inst_to, data_addr, pmu_name, func):
+  global tsc_hz_to_us
+
+  slice = json.dumps({
+    "pid": int(pgd, 16) >> 12,
+    "tid": async_idx,
+    "ph": "i",
+    "s": "g",
+    "cat": pmu_name,
+    "name": func,
+    "ts": float(X) * tsc_hz_to_us,
+    "args": {
+      "from": inst_from,
+      "to": inst_to,
+      "data_addr": data_addr
+    }
+  }, indent = "  ")
+  for slice_line in slice.splitlines():
+    print("  " + slice_line)
+
 if __name__ == "__main__":
   args = parse_args()
 
@@ -182,6 +202,19 @@ if __name__ == "__main__":
           curr_async_idx = 0
 
           curr_slice.reset()
+
+        if "PMU_0 :: " in file_line:
+          a = file_line.split()
+
+          print_pmu_event(curr_pgd, curr_async_idx, a[ 2 ], a[ 5 ], a[ 6 ], a[ 9 ], "pmu_cfg_" + a[ 11 ], curr_func)
+        if "PMU_1 :: " in file_line:
+          a = file_line.split()
+
+          print_pmu_event(curr_pgd, curr_async_idx, a[ 2 ], a[ 5 ], a[ 6 ], a[ 9 ], "pmu_cfg_" + a[ 11 ], curr_func)
+          #PDIST counters have accurate TSC. As such, we can update the "end" of the current slice.
+          if curr_slice.func != "":
+            #PDIST counters can hit on *RET* instructions. We update the current slice while still active.
+            curr_slice.Y = a[ 2 ]
 
         if "Async Adjust" in file_line:
           continue
