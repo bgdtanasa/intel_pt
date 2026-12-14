@@ -135,9 +135,11 @@ extern unsigned int       no_binaries;
 extern inst_t*            insts;
 extern unsigned long long no_insts;
 
+#if defined(EN_SW_UTIL)
 extern sw_util_t    sw_util_queue[ SW_UTIL_QUEUE_LEN ];
 extern unsigned int sw_util_queue_head;
 extern unsigned int sw_util_queue_tail;
+#endif
 
 extern const char* parse_get_binary(const char* const xed_file, const unsigned int add_file);
 #if defined(EN_PTRACE_UNWIND)

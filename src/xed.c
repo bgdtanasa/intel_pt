@@ -99,8 +99,9 @@ unsigned int sw_util_queue_tail;
 #endif
 
 static ctx_t        ctx[ MAX_NO_CTXS ];
-static ctx_t*       this_ctx           = &ctx[ 0u ];
-static unsigned int ctx_idx            = 0u;
+static ctx_t*       this_ctx = &ctx[ 0u ];
+static unsigned int ctx_idx  = 0u;
+
 static unsigned long long int this_pgd = 0llu;
 
 static FILE*                  branches_fp;
@@ -193,10 +194,10 @@ static inline __attribute__((always_inline)) void prepare_branches_buffer(void) 
           xed_iclass_enum_t2str(curr_inst->iclass));
 }
 
-static void add_inst(xed_decoded_inst_t* const    xedd,
-                     const char* const            binary,
-                     const unsigned long long int base_addr,
-                     const unsigned long long int addr) {
+static void add_inst(const xed_decoded_inst_t* const xedd,
+                     const char* const               binary,
+                     const unsigned long long int    base_addr,
+                     const unsigned long long int    addr) {
   const xed_category_enum_t xedd_category       = xed_decoded_inst_get_category(xedd);
   const xed_iclass_enum_t   xedd_iclass         = xed_decoded_inst_get_iclass(xedd);
   const xed_uint_t          xedd_length         = xed_decoded_inst_get_length(xedd);
