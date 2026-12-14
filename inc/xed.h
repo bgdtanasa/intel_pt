@@ -9,7 +9,9 @@
 #include "xed-common-defs.h"
 #include "xed-flags.h"
 
+#if defined(EN_PTRACE_UNWIND)
 #include "x_dwarf.h"
+#endif
 
 #if 1
 #define PRINT_XED
@@ -32,6 +34,7 @@
 
 #define SW_UTIL_QUEUE_LEN (1u * 1024u)
 
+#if defined(EN_PTRACE_UNWIND)
 typedef enum {
   CFA_RULE_NONE,
   CFA_RULE_REG,
@@ -70,6 +73,7 @@ typedef struct {
   dwarf_cfa_t            cfa;
   dwarf_reg_t            regs[ MAX_NO_REGS ];
 } dwarf_unwind_t;
+#endif
 
 typedef struct {
   unsigned long long int addr;
@@ -101,7 +105,9 @@ typedef struct {
   xed_iclass_enum_t      iclass;
   xed_uint_t             length;
   cofi_t                 cofi;
+#if defined(EN_PTRACE_UNWIND)
   const dwarf_unwind_t*  dwarf_unwind;
+#endif
 } inst_t;
 
 typedef struct {
@@ -207,6 +213,10 @@ extern const inst_t*         xed_unwind_find_inst(const unsigned long long int a
 extern void                  xed_unwind(const double tsc);
 extern const dwarf_unwind_t* xed_unwind_find_dwarf(const unsigned long long int addr);
 extern void                  xed_unwind_link_inst_to_dwarf(void);
+#endif
+
+#if defined(EN_PTRACE_BRK)
+extern void xed_brk(const double tsc);
 #endif
 
 extern void xed_close(void);

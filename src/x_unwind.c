@@ -29,6 +29,10 @@ void perfed_unwind(const int perfed_pid __attribute__((unused))) {
 
 unwind_insts_t* unwind(const int                            perfed_pid,
                        const struct user_regs_struct* const uregs) {
+  if ((insts == NULL) || (dwarf_unwinds == NULL) || (uregs == NULL)) {
+    return NULL;
+  }
+
   unsigned long long int cfa;
   const inst_t*          inst;
   const dwarf_unwind_t*  dwarf_unwind;
@@ -168,5 +172,8 @@ unsigned int drop_unwinds(const double a, const double b) {
 }
 
 void unwind_close(void) {
+  unwind_queue_head = unwind_queue_tail = 0u;
+
   free(unwind_queue);
+  unwind_queue = NULL;
 }

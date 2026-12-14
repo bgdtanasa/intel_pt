@@ -535,6 +535,9 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
 #if defined(EN_PTRACE_UNWIND)
   xed_unwind(tsc_approx_ref);
 #endif
+#if defined(EN_PTRACE_BRK)
+  xed_brk(tsc_approx_ref);
+#endif
 
 #if defined(INTEL_PT_PRINT)
   fprintf(stdout,
@@ -764,8 +767,7 @@ static unsigned long long int intel_pt_decode_online(const volatile unsigned cha
                                                      const unsigned long long int     h __attribute__((unused)),
                                                      volatile unsigned long long int* h_p __attribute__((unused))) {
 #endif
-  const perfed_status_t prev_perfed_status     = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
-  perfed_status_t       expected_perfed_status = PERFED_STATUS_RUNNING_DECODING;
+  perfed_status_t expected_perfed_status;
 #if defined(INTEL_PT_DBG)
   const volatile unsigned char* x_orig = x;
 #endif
@@ -775,10 +777,13 @@ static unsigned long long int intel_pt_decode_online(const volatile unsigned cha
   const volatile unsigned short int* x_16;
   const volatile unsigned char*      x_8;
 
-  __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING_DECODING, __ATOMIC_RELEASE);
+  expected_perfed_status = PERFED_STATUS_RUNNING;
+  if (__atomic_compare_exchange_n(&perfed_status, &expected_perfed_status, PERFED_STATUS_RUNNING_DECODING, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) == 0) {
+    return n;
+  }
 decode_again:
   if (n >= 1llu) {
-    if (perfed_status != PERFED_STATUS_RUNNING_DECODING) {
+    if (__atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE) != PERFED_STATUS_RUNNING_DECODING) {
       fprintf(stdout, "Skipping Intel PT at %20.2lf due to %d ...\n", ((double) (read_tsc())), perfed_status);
       return n;
     }
@@ -1303,7 +1308,10 @@ cyc_again:
     fprintf(stderr, "1 intel_pt_decode error\n"); for (;;) {}
   }
 
-  __atomic_compare_exchange_n(&perfed_status, &expected_perfed_status, prev_perfed_status, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+  expected_perfed_status = PERFED_STATUS_RUNNING_DECODING;
+  if (__atomic_compare_exchange_n(&perfed_status, &expected_perfed_status, PERFED_STATUS_RUNNING, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST) == 0) {
+    return n;
+  }
   return n;
 }
 
@@ -1365,7 +1373,11 @@ void intel_pt_disable(const int intel_pt_fd) {
       if (p_sz != 0llu) {
         p = mmap(NULL, ((size_t) (p_sz)), PROT_READ | PROT_WRITE, MAP_PRIVATE, fileno(intel_pt_fp), 0);
         if (p != MAP_FAILED) {
+          const perfed_status_t prev_perfed_status = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
+
+          __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING, __ATOMIC_RELEASE);
           intel_pt_decode_online(((const volatile unsigned char*) (p)), ((unsigned long long int) (stat.st_size)), 0llu, NULL);
+          __atomic_store_n(&perfed_status, prev_perfed_status, __ATOMIC_RELEASE);
 
           munmap(p, ((size_t) (p_sz)));
         } else {

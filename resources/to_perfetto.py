@@ -103,6 +103,24 @@ def print_pmu_event(pgd, async_idx, X, inst_from, inst_to, data_addr, pmu_name, 
   for slice_line in slice.splitlines():
     print("  " + slice_line)
 
+def print_brk_event(pgd, async_idx, X, inst, func):
+  global tsc_hz_to_us
+
+  slice = json.dumps({
+    "pid": int(pgd, 16) >> 12,
+    "tid": async_idx,
+    "ph": "i",
+    "s": "g",
+    "cat": "brk",
+    "name": func,
+    "ts": float(X) * tsc_hz_to_us,
+    "args": {
+      "at": inst
+    }
+  }, indent = "  ")
+  for slice_line in slice.splitlines():
+    print("  " + slice_line)
+
 if __name__ == "__main__":
   args = parse_args()
 
@@ -215,6 +233,11 @@ if __name__ == "__main__":
           if curr_slice.func != "":
             #PDIST counters can hit on *RET* instructions. We update the current slice while still active.
             curr_slice.Y = a[ 2 ]
+
+        if "BRK :: " in file_line:
+          a = file_line.split()
+
+          print_brk_event(curr_pgd, curr_async_idx, a[ 2 ], a[ 3 ], curr_func)
 
         if "Async Adjust" in file_line:
           continue

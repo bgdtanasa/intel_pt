@@ -229,7 +229,7 @@ const pmu_t* get_pmu(const unsigned long long int pmu_idx) {
 
 void pmu_close(void) {
   for (unsigned long long int i = 0llu; i < 64llu; i++) {
-    if (pmus[ i ].fd != -1) {
+    if (pmus[ i ].pg != NULL) {
       ioctl(pmus[ i ].fd, PERF_EVENT_IOC_DISABLE, 0);
       munmap(pmus[ i ].pg, ((size_t) (4096llu)));
       close(pmus[ i ].fd);

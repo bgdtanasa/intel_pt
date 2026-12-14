@@ -323,7 +323,7 @@ static void add_inst(const xed_decoded_inst_t* const xedd,
     fprintf(stderr, "Invalid COFI %u\n", insts[ no_insts ].cofi.type); for (;;) {}
   }
 #if defined(EN_PTRACE_BRK)
-  install_brk(&insts[ no_insts ]);
+  add_brk(&insts[ no_insts ]);
 #endif
   no_insts++;
 }
@@ -1253,7 +1253,7 @@ void xed_tsc_err(const double tsc_err) {
 }
 
 const inst_t* xed_unwind_find_inst(const unsigned long long int addr) {
-  if (addr == 0llu) {
+  if ((addr == 0llu) || (insts == NULL)) {
     return NULL;
   }
 #if defined(EN_VMLINUX)
@@ -1398,21 +1398,43 @@ void xed_unwind_link_inst_to_dwarf(void) {
 }
 #endif
 
+#if defined(EN_PTRACE_BRK)
+void xed_brk(const double tsc) {
+  for (;;) {
+    brk_info_t* const brk                = &brk_queue[ brk_queue_tail ];
+    const unsigned long long int brk_tsc = __atomic_load_n(&brk->tsc, __ATOMIC_ACQUIRE);
+
+    if ((brk_tsc != 0llu) && (tsc >= ((double) (brk_tsc)))) {
+      fprintf(branches_fp, "BRK :: %20.2lf %16llx\n", ((double) (brk_tsc)), brk->addr);
+
+      brk_queue_tail = (brk_queue_tail + 1u) % BRK_QUEUE_LEN;
+      __atomic_store_n(&brk->tsc, 0llu, __ATOMIC_RELEASE);
+    } else {
+      break;
+    }
+  }
+}
+#endif
+
 void xed_close(void) {
 #if defined(EN_PTRACE_UNWIND)
   for (unsigned int i = 0u; i < no_dwarf_unwinds; i++) {
     if (dwarf_unwinds[ i ].cfa.rule == CFA_RULE_EXP) {
       free(dwarf_unwinds[ i ].cfa.s.exp);
+      dwarf_unwinds[ i ].cfa.s.exp = NULL;
     }
-    for (unsigned j = 0u; j < MAX_NO_REGS; j++) {
+    for (unsigned int j = 0u; j < MAX_NO_REGS; j++) {
       if (dwarf_unwinds[ i ].regs[ j ].rule == REG_RULE_EXP) {
         free(dwarf_unwinds[ i ].regs[ j ].exp);
+        dwarf_unwinds[ i ].regs[ j ].exp = NULL;
       }
     }
   }
   free(dwarf_unwinds);
+  dwarf_unwinds = NULL;
 #endif
   free(insts);
+  insts = NULL;
 
   if ((branches_fp != NULL) && (branches_fp != stdout)) {
     fflush(branches_fp);

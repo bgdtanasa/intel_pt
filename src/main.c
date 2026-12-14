@@ -291,12 +291,28 @@ static void perfed_msr(void) {
       fprintf(stdout, "\tInjectPsb = %16llx\n", (msr_val >> 56llu) & 0x01llu);
     }
     fprintf(stdout, "====== MSR ======\n");
+
+    close(perfed_msr_fd);
   } else {
     fprintf(stderr, "open failed %s\n", strerror(errno));
   }
 }
 
 static void* perfing_main(void* args __attribute__((unused))) {
+  // The perfing thread blocks all signals, so they are delivered to the main thread.
+  {
+    sigset_t sigset;
+
+    sigfillset(&sigset);
+    // These signals are allowed in order to catch possible errors within this thread.
+    sigdelset(&sigset, SIGSEGV);
+    sigdelset(&sigset, SIGBUS);
+    sigdelset(&sigset, SIGFPE);
+    sigdelset(&sigset, SIGILL);
+    pthread_sigmask(SIG_BLOCK, &sigset, NULL);
+    pthread_setname_np(pthread_self(), "perfing_main");
+  }
+
   int       ret;
   cpu_set_t cpu_set;
 
@@ -354,6 +370,8 @@ static void* perfing_main(void* args __attribute__((unused))) {
         if (WIFSTOPPED(status)) {
           perfed_kmod(perfed_pid);
           ptrace(PTRACE_DETACH, perfed_pid, NULL, NULL);
+        } else {
+          fprintf(stderr, "WIFSTOPPED failed\n"); for (;;) {}
         }
       } else {
         fprintf(stderr, "waitpid failed :: %d vs %d\n", perfed_pid, perfed_pid_wait); for (;;) {}
@@ -476,7 +494,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
                       unwind_insts_t* unwind_insts = NULL;
 
                       perfed_attach_tsc = read_tsc();
-                      perfed_status     = PERFED_STATUS_RUNNING_PTRACING;
+                      __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING_PTRACING, __ATOMIC_RELEASE);
 
                       errno = 0;
                       ret   = ptrace(PTRACE_GETREGS, perfed_pid, NULL, &ptrace_uregs);
@@ -495,7 +513,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
                       }
 
                       perfed_detach_tsc = read_tsc();
-                      perfed_status     = PERFED_STATUS_RUNNING;
+                      __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING, __ATOMIC_RELEASE);
 
                       if (unwind_insts != NULL) {
                         unwind_insts->ptrace_tsc = perfed_ptrace_tsc;
@@ -511,6 +529,8 @@ static void* perfing_main(void* args __attribute__((unused))) {
                                 aux_util);
 #endif
                       }
+                    } else {
+                      fprintf(stderr, "WIFSTOPPED failed\n"); for (;;) {}
                     }
                   } else {
                     fprintf(stderr, "waitpid failed :: %d vs %d\n", perfed_pid, perfed_pid_wait); for (;;) {}
@@ -589,7 +609,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
                 __atomic_store_n(&perf_metadata->aux_tail, rc_aux_offset + rc_aux_size, __ATOMIC_RELEASE);
               }
               if (perf_record->record_aux.flags != 0llu) {
-                perfed_status = PERFED_STATUS_FULL_AUX_BUFFER;
+                __atomic_store_n(&perfed_status, PERFED_STATUS_ENDING_FULL_AUX_BUFFER, __ATOMIC_RELEASE);
               }
             } break;
 
@@ -681,7 +701,7 @@ do_switch_util:
         }
       }
 
-      if (perfed_status != PERFED_STATUS_RUNNING) {
+      if (__atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE) != PERFED_STATUS_RUNNING) {
         fprintf(stdout, "Disabling Intel PT at %20.2lf due to %d ...\n", ((double) (read_tsc())), perfed_status);
 
         fprintf(stdout, "no_record_aux = %u\n", no_record_aux);
@@ -694,6 +714,15 @@ do_switch_util:
     fprintf(stderr, "pthread_setaffinity_np failed %s\n", strerror(ret));
   }
 
+#if defined(EN_PTRACE_BRK)
+  // Disarm the breakpoints as soon as possible
+  brk_close();
+#endif
+#if defined(EN_PMU)
+  // Disable the PMU counters as soon as possible
+  pmu_close();
+#endif
+  intel_pt_disable(perfing_fd);
   if (munmap(perf_aux_buffer, perf_metadata->aux_size) != 0) {
     fprintf(stderr, "munmap AUX failed %s\n", strerror(errno));
   }
@@ -702,18 +731,10 @@ do_switch_util:
   }
   free(data_buffer);
   free(aux_buffer);
-  intel_pt_disable(perfing_fd);
-
-  xed_close();
-#if defined(EN_PMU)
-  pmu_close();
-#endif
 #if defined(EN_PTRACE_UNWIND)
   unwind_close();
 #endif
-#if defined(EN_PTRACE_BRK)
-  brk_close();
-#endif
+  xed_close();
   kmod_close();
 
   pthread_exit(NULL);
@@ -843,6 +864,9 @@ static void perfed_setup(void) {
 }
 
 static void sig_action_SIGSEGV(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
+  fprintf(stdout, "SIG = %s\n", "Invalid Mapping");
+
+  __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_INVALID_MAPPING, __ATOMIC_RELEASE);
 }
 
 static void sig_action_SIGINT(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
@@ -886,7 +910,11 @@ int main(int argc, char *argv[ ]) {
   sigaction(SIGRTMIN + 1, &sig_action, NULL);
   sigaction(SIGRTMAX,     &sig_action, NULL);
 
+#if defined(EN_PTRACE_BRK)
+  if (argc >= 5) {
+#else
   if (argc >= 4) {
+#endif
     perfed_pid  = atoi(argv[ 1u ]);
     perfed_cpu  = atoi(argv[ 2u ]);
     perfing_cpu = atoi(argv[ 3u ]);
@@ -1016,6 +1044,8 @@ int main(int argc, char *argv[ ]) {
     }
 
     perfed_setup();
+  } else {
+    fprintf(stdout, "Not enough arguments\n");
   }
 
   fprintf(stdout, "Done!\n");
