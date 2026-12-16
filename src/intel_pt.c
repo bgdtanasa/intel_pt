@@ -1373,10 +1373,14 @@ void intel_pt_disable(const int intel_pt_fd) {
       if (p_sz != 0llu) {
         p = mmap(NULL, ((size_t) (p_sz)), PROT_READ | PROT_WRITE, MAP_PRIVATE, fileno(intel_pt_fp), 0);
         if (p != MAP_FAILED) {
-          const perfed_status_t prev_perfed_status = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
+          unsigned long long int n;
+          const perfed_status_t  prev_perfed_status = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
 
           __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING, __ATOMIC_RELEASE);
-          intel_pt_decode_online(((const volatile unsigned char*) (p)), ((unsigned long long int) (stat.st_size)), 0llu, NULL);
+          n = intel_pt_decode_online(((const volatile unsigned char*) (p)), ((unsigned long long int) (stat.st_size)), 0llu, NULL);
+          if (n != 0llu) {
+            fprintf(stdout, "%llu intel_pt bytes remaining\n", n);
+          }
           __atomic_store_n(&perfed_status, prev_perfed_status, __ATOMIC_RELEASE);
 
           munmap(p, ((size_t) (p_sz)));
