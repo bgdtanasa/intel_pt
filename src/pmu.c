@@ -235,4 +235,5 @@ void pmu_close(void) {
       close(pmus[ i ].fd);
     }
   }
+  memset(&pmus[ 0u ], 0, sizeof(pmus));
 }

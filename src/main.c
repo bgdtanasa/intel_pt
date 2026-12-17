@@ -309,6 +309,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
     sigdelset(&sigset, SIGBUS);
     sigdelset(&sigset, SIGFPE);
     sigdelset(&sigset, SIGILL);
+    // All the remaining signals go to the main thread.
     pthread_sigmask(SIG_BLOCK, &sigset, NULL);
     pthread_setname_np(pthread_self(), "perfing_main");
   }
@@ -364,18 +365,31 @@ static void* perfing_main(void* args __attribute__((unused))) {
 
     // Load the kernel module by stopping the perfed pid
     if (ptrace(PTRACE_ATTACH, perfed_pid, NULL, NULL) != -1l) {
+waitpid_again_1:
       const pid_t perfed_pid_wait = waitpid(perfed_pid, &status, 0);
 
       if (perfed_pid_wait == perfed_pid) {
         if (WIFSTOPPED(status)) {
-          perfed_kmod(perfed_pid);
-          ptrace(PTRACE_DETACH, perfed_pid, NULL, NULL);
+          const int sig = WSTOPSIG(status);
+          if (sig == SIGSTOP) {
+            perfed_kmod(perfed_pid);
+            if (ptrace(PTRACE_DETACH, perfed_pid, NULL, NULL) == -1l) {
+              fprintf(stderr, "PTRACE_DETACH failed %s\n", strerror(errno)); for (;;) {}
+            }
+          } else {
+            if (ptrace(PTRACE_CONT, perfed_pid, NULL, sig) == -1l) {
+              fprintf(stderr, "PTRACE_CONT failed %s\n", strerror(errno)); for (;;) {}
+            }
+            goto waitpid_again_1;
+          }
         } else {
           fprintf(stderr, "WIFSTOPPED failed\n"); for (;;) {}
         }
       } else {
         fprintf(stderr, "waitpid failed :: %d vs %d\n", perfed_pid, perfed_pid_wait); for (;;) {}
       }
+    } else {
+      fprintf(stderr, "PTRACE_ATTACH failed %s\n", strerror(errno)); for (;;) {}
     }
     perfed_xed(perfed_pid);
     perfed_proc(perfed_pid, NULL);
@@ -478,8 +492,6 @@ static void* perfing_main(void* args __attribute__((unused))) {
               }
 #if defined(EN_PTRACE_UNWIND)
               if ((__atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE) == PERFED_STATUS_RUNNING) && (intel_pt_status == INTEL_PT_STATUS_ENABLE) && (unwind_queue[ unwind_queue_head ].no_insts == 0u)) {
-                long ret;
-
                 perfed_ptrace_tsc = read_tsc();
 
                 errno = 0;
@@ -487,47 +499,56 @@ static void* perfing_main(void* args __attribute__((unused))) {
                 if (ret == -1l) {
                   fprintf(stderr, "PTRACE_ATTACH failed %s\n", strerror(errno)); for (;;) {}
                 } else {
+waitpid_again_2:
                   const pid_t perfed_pid_wait = waitpid(perfed_pid, &status, 0);
 
                   if (perfed_pid_wait == perfed_pid) {
                     if (WIFSTOPPED(status)) {
-                      unwind_insts_t* unwind_insts = NULL;
+                      const int sig = WSTOPSIG(status);
+                      if (sig == SIGSTOP) {
+                        unwind_insts_t* unwind_insts = NULL;
 
-                      perfed_attach_tsc = read_tsc();
-                      __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING_PTRACING, __ATOMIC_RELEASE);
+                        perfed_attach_tsc = read_tsc();
+                        __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING_PTRACING, __ATOMIC_RELEASE);
 
-                      errno = 0;
-                      ret   = ptrace(PTRACE_GETREGS, perfed_pid, NULL, &ptrace_uregs);
-                      if (ret == -1l) {
-                        fprintf(stderr, "PTRACE_GETREGS failed %s\n", strerror(errno)); for (;;) {}
-                      } else {
-                        //const unsigned long long u = read_tsc();
+                        errno = 0;
+                        ret   = ptrace(PTRACE_GETREGS, perfed_pid, NULL, &ptrace_uregs);
+                        if (ret == -1l) {
+                          fprintf(stderr, "PTRACE_GETREGS failed %s\n", strerror(errno)); for (;;) {}
+                        } else {
+                          //const unsigned long long u = read_tsc();
 
-                        unwind_insts = unwind(perfed_pid, &ptrace_uregs);
-                        //fprintf(stdout, "unwinding %6u frames in %12.2lf us\n", unwind_insts->no_insts, ((double) (read_tsc() - u)) * tsc_hz_ns / 1000.0);
-                      }
-                      errno = 0;
-                      ret   = ptrace(PTRACE_DETACH, perfed_pid, NULL, NULL);
-                      if (ret == -1l) {
-                        fprintf(stderr, "PTRACE_DETACH failed %s\n", strerror(errno)); for (;;) {}
-                      }
+                          unwind_insts = unwind(perfed_pid, &ptrace_uregs);
+                          //fprintf(stdout, "unwinding %6u frames in %12.2lf us\n", unwind_insts->no_insts, ((double) (read_tsc() - u)) * tsc_hz_ns / 1000.0);
+                        }
+                        errno = 0;
+                        ret   = ptrace(PTRACE_DETACH, perfed_pid, NULL, NULL);
+                        if (ret == -1l) {
+                          fprintf(stderr, "PTRACE_DETACH failed %s\n", strerror(errno)); for (;;) {}
+                        }
 
-                      perfed_detach_tsc = read_tsc();
-                      __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING, __ATOMIC_RELEASE);
+                        perfed_detach_tsc = read_tsc();
+                        __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING, __ATOMIC_RELEASE);
 
-                      if (unwind_insts != NULL) {
-                        unwind_insts->ptrace_tsc = perfed_ptrace_tsc;
-                        unwind_insts->attach_tsc = perfed_attach_tsc;
-                        unwind_insts->detach_tsc = perfed_detach_tsc;
+                        if (unwind_insts != NULL) {
+                          unwind_insts->ptrace_tsc = perfed_ptrace_tsc;
+                          unwind_insts->attach_tsc = perfed_attach_tsc;
+                          unwind_insts->detach_tsc = perfed_detach_tsc;
 
 #if defined(PRINT_RECORD)
-                        fprintf(stdout,
-                                "attach = %12.2lf us :: %6u %6u :: \e[0;31m%12.5lf\e[0m\n",
-                                ((double) (perfed_detach_tsc - perfed_attach_tsc)) * tsc_hz_ns / 1000.0,
-                                unwind_queue_tail,
-                                unwind_queue_head,
-                                aux_util);
+                          fprintf(stdout,
+                                  "attach = %12.2lf us :: %6u %6u :: \e[0;31m%12.5lf\e[0m\n",
+                                  ((double) (perfed_detach_tsc - perfed_attach_tsc)) * tsc_hz_ns / 1000.0,
+                                  unwind_queue_tail,
+                                  unwind_queue_head,
+                                  aux_util);
 #endif
+                        }
+                      } else {
+                        if (ptrace(PTRACE_CONT, perfed_pid, NULL, sig) == -1l) {
+                          fprintf(stderr, "PTRACE_CONT failed %s\n", strerror(errno)); for (;;) {}
+                        }
+                        goto waitpid_again_2;
                       }
                     } else {
                       fprintf(stderr, "WIFSTOPPED failed\n"); for (;;) {}
@@ -554,7 +575,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
 #endif
 
               if (perf_record->record_aux.flags == 0llu) {
-                if (((rc_aux_offset % aux_size) + rc_aux_size) >= aux_size) {
+                if (((rc_aux_offset % aux_size) + rc_aux_size) > aux_size) {
                   __u64       j   = 0llu;
                   const __u64 j_a = AUX_ALIGNMENT * (rc_aux_size / AUX_ALIGNMENT);
                   const __u64 j_b = rc_aux_size % AUX_ALIGNMENT;
@@ -570,7 +591,7 @@ static void* perfing_main(void* args __attribute__((unused))) {
                   for (j = 0llu; j < j_a; j += AUX_ALIGNMENT) {
                     const __u64 j_c = (j + rc_aux_offset) % aux_size;
 
-                    if (j_c + AUX_ALIGNMENT < aux_size) {
+                    if (j_c + AUX_ALIGNMENT <= aux_size) {
 #if (AUX_MEMCPY == AUX_MEMCPY_SSE)
                       __m128i* dst = ((__m128i*) (&aux_buffer[ j ]));
                       __m128i* src = ((__m128i*) (&perf_aux_buffer[ j_c ]));
@@ -746,6 +767,12 @@ static void perfing_setup(void) {
 
   ret = pthread_create(&perfing_thread, NULL, perfing_main, NULL);
   if (ret == 0) {
+    cpu_set_t cpu_set;
+
+    CPU_ZERO(&cpu_set);
+    CPU_SET(0, &cpu_set);
+    sched_setaffinity(0, sizeof(cpu_set), &cpu_set);
+
     pthread_join(perfing_thread, NULL);
   } else {
     fprintf(stderr, "pthread_create failed %s\n", strerror(ret));
@@ -909,6 +936,14 @@ int main(int argc, char *argv[ ]) {
   sigaction(SIGRTMIN + 0, &sig_action, NULL);
   sigaction(SIGRTMIN + 1, &sig_action, NULL);
   sigaction(SIGRTMAX,     &sig_action, NULL);
+
+  // No SIGCHLD for the stops of perfed_pid. waitpid is still woken by the kernel.
+  // Otherwise, every ptrace stop queues a SIGCHLD (blocked in perfing_main and brking_main) that wakes the main thread.
+  memset(&sig_action, 0, sizeof(sig_action));
+  sig_action.sa_handler = SIG_DFL;
+  sig_action.sa_flags   = SA_NOCLDSTOP;
+  sigemptyset(&sig_action.sa_mask);
+  sigaction(SIGCHLD, &sig_action, NULL);
 
 #if defined(EN_PTRACE_BRK)
   if (argc >= 5) {

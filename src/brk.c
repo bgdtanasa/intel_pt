@@ -24,7 +24,7 @@ typedef struct {
 
 static brk_t brks[ MAX_NO_BRKS ] = {
   [ 0u ]                         = {
-    .addr                        = 0x000AD440llu, // malloc
+    .addr                        = 0x000AD440llu, // malloc - call
     .binary                      = "libc.so.6"
   },
   [ 1u ]                         = {
@@ -36,7 +36,7 @@ static brk_t brks[ MAX_NO_BRKS ] = {
     .binary                      = "libc.so.6"
   },
   [ 3u ]                         = {
-    .addr                        = 0x000ADB20llu, // free
+    .addr                        = 0x000ADB20llu, // free - call
     .binary                      = "libc.so.6"
   }
 };
@@ -64,6 +64,7 @@ static void* brking_main(void* args) {
     sigdelset(&sigset, SIGBUS);
     sigdelset(&sigset, SIGFPE);
     sigdelset(&sigset, SIGILL);
+    // All the remaining signals go to the main thread.
     pthread_sigmask(SIG_BLOCK, &sigset, NULL);
     pthread_setname_np(pthread_self(), "brking_main");
   }
