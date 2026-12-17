@@ -25,7 +25,7 @@ unsigned long long int vm_kernel_me = 0llu;
 
 static const char* module_name = "kmod/main.ko";
 static char        module_params[ MAX_PARAMS_SZ ];
-static int         my_char_fd;
+static int         my_char_fd  = -1;
 
 void perfed_kmod(const int perfed_pid) {
   int fd = open(module_name, O_RDONLY);
@@ -91,7 +91,7 @@ void perfed_kmod(const int perfed_pid) {
 
 void kmod_close(void) {
   if (my_char_fd != -1) {
-    close(my_char_fd);
+    close(my_char_fd); my_char_fd = -1;
   }
 
   long ret = syscall(SYS_delete_module, "main", 0);

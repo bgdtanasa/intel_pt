@@ -13,8 +13,9 @@ typedef enum {
 #endif
   // signals
   PERFED_STATUS_SIG_INT = 200,
-  PERFED_STATUS_SIG_NEW_EXEC_MAPPING,
-  PERFED_STATUS_SIG_INVALID_MAPPING
+  PERFED_STATUS_SIG_MAPPING_BUSY,
+  PERFED_STATUS_SIG_MAPPING_MODIFIED,
+  PERFED_STATUS_SIG_MAPPING_INVALID
 } perfed_status_t;
 
 extern volatile perfed_status_t perfed_status;

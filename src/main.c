@@ -893,7 +893,7 @@ static void perfed_setup(void) {
 static void sig_action_SIGSEGV(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
   fprintf(stdout, "SIG = %s\n", "Invalid Mapping");
 
-  __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_INVALID_MAPPING, __ATOMIC_RELEASE);
+  __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_MAPPING_INVALID, __ATOMIC_RELEASE);
 }
 
 static void sig_action_SIGINT(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
@@ -904,14 +904,13 @@ static void sig_action_SIGINT(int sig_no __attribute__((unused)), siginfo_t* sig
 
 static void sig_action_SIGRT(int sig_no, siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
   if (sig_no == SIGRTMIN + 0) {
-    fprintf(stdout, "SIG = %s\n", "New executable mapping");
+    fprintf(stdout, "SIG = %s\n", "Modified executable mapping");
 
-    __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_NEW_EXEC_MAPPING, __ATOMIC_RELEASE);
+    __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_MAPPING_MODIFIED, __ATOMIC_RELEASE);
   } else if (sig_no == SIGRTMIN + 1) {
-    fprintf(stdout, "SIG = %s\n", "New possible stack");
-  } else if (sig_no == SIGRTMAX) {
-    fprintf(stdout, "SIG = %s\n", "New mapping");
-  } else {
+    fprintf(stdout, "SIG = %s\n", "Busy mapping");
+
+    __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_MAPPING_BUSY, __ATOMIC_RELEASE);
   }
 }
 
@@ -935,7 +934,6 @@ int main(int argc, char *argv[ ]) {
   sig_action.sa_sigaction = &sig_action_SIGRT;
   sigaction(SIGRTMIN + 0, &sig_action, NULL);
   sigaction(SIGRTMIN + 1, &sig_action, NULL);
-  sigaction(SIGRTMAX,     &sig_action, NULL);
 
   // No SIGCHLD for the stops of perfed_pid. waitpid is still woken by the kernel.
   // Otherwise, every ptrace stop queues a SIGCHLD (blocked in perfing_main and brking_main) that wakes the main thread.

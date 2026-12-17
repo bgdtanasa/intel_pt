@@ -29,7 +29,7 @@ typedef struct __attribute__ ((__packed__)) {
   struct vm_area_struct* perfing_vma;
 } mapping_t;
 
-static char buffer[ PATH_MAX ];
+static DEFINE_PER_CPU(char[ PATH_MAX ], buffer);
 
 static mapping_t    us_mappings[ MAX_NO_US_MAPPINGS ];
 static unsigned int no_us_mappings;
@@ -46,6 +46,8 @@ static unsigned long _ks_mappings;
 static unsigned long _no_ks_mappings;
 static unsigned long _stk_mapping;
 
+static unsigned int x_ref = 0u;
+
 module_param(perfed_pid,      int,   0644);
 module_param(_perfed_pgd,     ulong, 0644);
 module_param(_us_mappings,    ulong, 0644);
@@ -54,28 +56,17 @@ module_param(_ks_mappings,    ulong, 0644);
 module_param(_no_ks_mappings, ulong, 0644);
 module_param(_stk_mapping,    ulong, 0644);
 
-#if 0
-static unsigned int is_elf_file(struct file* const file) {
-  char elf_magic[ 4u ] = { 0x00, 0x00, 0x00, 0x00 };
-
-  if (file != NULL) {
-    loff_t  p = 0ll;
-    ssize_t n = kernel_read(file, ((void*) (&elf_magic[ 0u ])), sizeof(elf_magic), &p);
-  }
-
-  return ((elf_magic[ 0u ] == 0x7F) && (elf_magic[ 1u ] == 'E') && (elf_magic[ 2u ] == 'L') && (elf_magic[ 3u ] == 'F')) ? (1u) : (0u);
-}
-#endif
-
-static void my_send_sig(void) {
+static void my_send_sig(const int sig_offset) {
   struct pid* const p_pid = find_get_pid(perfing_pid);
 
   if (p_pid != NULL) {
-    struct task_struct* const perfing_task = get_pid_task(p_pid, PIDTYPE_PID);
+    // Make sure the main thread gets this signal as both the perfing_main and brking_main
+    // threads block it.
+    struct task_struct* const perfing_task = get_pid_task(p_pid, PIDTYPE_TGID);
 
     if (perfing_task != NULL) {
       kernel_siginfo_t sig_info = {
-        .si_signo = SIGRTMIN + 2,
+        .si_signo = SIGRTMIN + 2 + sig_offset,
         .si_code  = SI_QUEUE
       };
 
@@ -196,7 +187,15 @@ static void map_mappings(mapping_t* const mappings, const unsigned int no_mappin
           struct page*        pg      = NULL;
 
           if (mappings[ i ].vma == NULL) {
-            pg = vmalloc_to_page(((void*) (pg_addr)));
+            void* const this_addr = ((void*) (pg_addr));
+
+            if (is_vmalloc_or_module_addr(this_addr)) {
+              pg = vmalloc_to_page(this_addr);
+            } else if (virt_addr_valid(this_addr)) {
+              pg = virt_to_page(this_addr);
+            } else {
+              pg = NULL;
+            }
 
             if (pg == NULL) {
               printk(KERN_INFO "0 pg = %16lx %16lx %s", ((unsigned long) (pg)), pg_addr, &mappings[ i ].name[ 0u ]);
@@ -240,6 +239,7 @@ static void map_mappings(mapping_t* const mappings, const unsigned int no_mappin
 }
 
 static void iterate_kprobe_insn_cache(struct kprobe_insn_cache* const insn_cache) {
+  // This struct needs to be identical with the one from kprobes.c
   struct kprobe_insn_page {
     struct list_head          list;
     kprobe_opcode_t*          insns;
@@ -267,12 +267,14 @@ static void do_us_mappings(void) {
   struct task_struct* const perfed_task = (p_pid != NULL) ? (get_pid_task(p_pid, PIDTYPE_PID)) : (NULL);
 
   if (perfed_task != NULL) {
-    struct mm_struct* const perfed_mm = get_task_mm(perfed_task);
-    const unsigned long     pgd       = __pa(perfed_mm->pgd);
+    struct mm_struct* const perfed_mm   = get_task_mm(perfed_task);
+    char* const             path_buffer = __getname();
 
-    (void) copy_to_user((void*) (_perfed_pgd), &pgd, sizeof(pgd));
-    if (perfed_mm != NULL) {
+    if ((perfed_mm != NULL) && (path_buffer != NULL)) {
       struct vm_area_struct* perfed_vma;
+      const unsigned long    pgd = __pa(perfed_mm->pgd);
+
+      (void) copy_to_user((void*) (_perfed_pgd), &pgd, sizeof(pgd));
 
       mmap_read_lock(perfed_mm);
       VMA_ITERATOR(perfed_vmi, perfed_mm, 0);
@@ -284,7 +286,7 @@ static void do_us_mappings(void) {
         // Executable mappings
         if (perfed_vma->vm_flags & VM_EXEC) {
           if (file != NULL) {
-            const char* const file_path = d_path(&file->f_path, &buffer[ 0u ], sizeof(buffer));
+            const char* const file_path = d_path(&file->f_path, path_buffer, PATH_MAX);
 
             if (IS_ERR(file_path)) {
               printk(KERN_INFO "do_us_mappings :: %s addr = 0x%lx sz = 0x%lx vm_flags = 0x%lx file = %s", perfed_task->comm, vmi_start, vmi_end - vmi_start, perfed_vma->vm_flags, "path_error");
@@ -305,7 +307,12 @@ static void do_us_mappings(void) {
         }
       }
       mmap_read_unlock(perfed_mm);
+    }
+    if (perfed_mm != NULL) {
       mmput(perfed_mm);
+    }
+    if (path_buffer != NULL) {
+      __putname(path_buffer);
     }
     put_task_struct(perfed_task);
   }
@@ -315,17 +322,17 @@ static void do_us_mappings(void) {
 }
 
 static void do_ks_mappings(void) {
-  unsigned long _text = kallsyms_lookup_name("_text");
-  unsigned long _end  = kallsyms_lookup_name("_end");
-  struct mutex*     module_mutex = (struct mutex*) kallsyms_lookup_name("module_mutex");
-  struct list_head* modules      = (struct list_head*) kallsyms_lookup_name("modules");
-  struct kprobe_insn_cache* kprobe_insn_slots    = (struct kprobe_insn_cache*) kallsyms_lookup_name("kprobe_insn_slots");
-  struct kprobe_insn_cache* kprobe_optinsn_slots = (struct kprobe_insn_cache*) kallsyms_lookup_name("kprobe_optinsn_slots");
+  const unsigned long _text  = kallsyms_lookup_name("_text");
+  const unsigned long _etext = kallsyms_lookup_name("_etext");
+  struct mutex* const     module_mutex = (struct mutex*) kallsyms_lookup_name("module_mutex");
+  struct list_head* const modules      = (struct list_head*) kallsyms_lookup_name("modules");
+  struct kprobe_insn_cache* const kprobe_insn_slots    = (struct kprobe_insn_cache*) kallsyms_lookup_name("kprobe_insn_slots");
+  struct kprobe_insn_cache* const kprobe_optinsn_slots = (struct kprobe_insn_cache*) kallsyms_lookup_name("kprobe_optinsn_slots");
 
   struct module* module = NULL;
 
   // kernel code
-  add_mapping("vmlinux", _text, _end - _text, NULL, &ks_mappings[ 0u ], &no_ks_mappings);
+  add_mapping("vmlinux", _text, _etext - _text, NULL, &ks_mappings[ 0u ], &no_ks_mappings);
   // kprobe_insn_slots
   iterate_kprobe_insn_cache(kprobe_insn_slots);
   // kprobe_optinsn_slots
@@ -346,173 +353,226 @@ static void do_ks_mappings(void) {
 }
 
 static int mmap_pre(struct kprobe* probe, struct pt_regs* _regs) {
-  struct pt_regs* regs  = ((struct pt_regs*) (_regs->di));
-  unsigned long   addr  = regs->di;
-  unsigned long   len   = regs->si;
-  unsigned long   prot  = regs->dx;
-  unsigned long   flags = regs->r10;
-  unsigned long   fd    = regs->r8;
-  unsigned long   pgoff = regs->r9;
+  const struct pt_regs* const regs  = ((struct pt_regs*) (_regs->di));
+  const unsigned long         addr  = regs->di;
+  const unsigned long         len   = regs->si;
+  const unsigned long         prot  = regs->dx;
+  const unsigned long         flags = regs->r10;
+  const unsigned long         fd    = regs->r8;
+  const unsigned long         pgoff = regs->r9;
 
-  if (current->pid == perfed_pid) {
+  if (current->tgid == perfed_pid) {
+    unsigned int sig_sent = 0u;
+
+    if ((flags & MAP_FIXED) && !(flags & MAP_FIXED_NOREPLACE)) {
+      const unsigned long end = addr + PAGE_ALIGN(len);
+
+      struct mm_struct* const perfed_mm  = current->mm;
+      struct vm_area_struct*  perfed_vma = NULL;
+
+      if (mmap_read_trylock(perfed_mm) == 0) {
+        my_send_sig(1);
+        return 0;
+      }
+      VMA_ITERATOR(perfed_vmi, perfed_mm, addr);
+      for_each_vma_range(perfed_vmi, perfed_vma, end) {
+        if (perfed_vma->vm_flags & VM_EXEC) {
+          printk(KERN_INFO "kprobe mmap :: %s addr = 0x%lx len = 0x%lx prot = 0x%lx flags = 0x%lx fd = %s pgoff = 0x%lx", current->comm, addr, len, prot, flags, "MAP_FIXED", pgoff);
+
+          sig_sent = 1u;
+          my_send_sig(0);
+          break;
+        }
+      }
+      mmap_read_unlock(perfed_mm);
+    }
+    if (sig_sent == 1u) {
+      return 0;
+    }
+
     if (prot & PROT_EXEC) {
     } else if ((prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC)) {
     } else {
       return 0;
     }
 
-    struct file* file = ((flags & MAP_ANONYMOUS) || (fd == -1)) ? (NULL) : (fget(fd));
+    struct file* const file = ((flags & MAP_ANONYMOUS) || (fd == -1)) ? (NULL) : (fget(fd));
     if (file != NULL) {
-      char* file_path = d_path(&file->f_path, &buffer[ 0u ], sizeof(buffer));
+      char* const path_buffer = this_cpu_ptr(&buffer[ 0u ]);
+      char* const file_path   = d_path(&file->f_path, path_buffer, PATH_MAX);
 
       if (IS_ERR(file_path)) {
         printk(KERN_INFO "kprobe mmap :: %s addr = 0x%lx len = 0x%lx prot = 0x%lx flags = 0x%lx fd = %s pgoff = 0x%lx", current->comm, addr, len, prot, flags, "path_error", pgoff);
       } else {
         printk(KERN_INFO "kprobe mmap :: %s addr = 0x%lx len = 0x%lx prot = 0x%lx flags = 0x%lx fd = %s pgoff = 0x%lx", current->comm, addr, len, prot, flags, file_path, pgoff);
-
-        my_send_sig();
       }
       fput(file);
     } else {
       printk(KERN_INFO "kprobe mmap :: %s addr = 0x%lx len = 0x%lx prot = 0x%lx flags = 0x%lx fd = %s pgoff = 0x%lx", current->comm, addr, len, prot, flags, "path_null", pgoff);
-
-      my_send_sig();
     }
+    my_send_sig(0);
   }
   return 0;
 }
 
 static int munmap_pre(struct kprobe* probe, struct pt_regs* _regs) {
-  struct pt_regs* regs = ((struct pt_regs*) (_regs->di));
-  unsigned long   addr = regs->di;
-  size_t          len  = ((size_t) (regs->si));
+  const struct pt_regs* const regs = ((struct pt_regs*) (_regs->di));
+  const unsigned long         addr = regs->di;
+  const size_t                len  = ((size_t) (regs->si));
+  const unsigned long         end  = addr + PAGE_ALIGN(len);
 
-  if (current->pid == perfed_pid) {
-    struct mm_struct*      perfed_mm  = get_task_mm(current);
-    struct vm_area_struct* perfed_vma = NULL;
+  if (current->tgid == perfed_pid) {
+    struct mm_struct* const perfed_mm  = current->mm;
+    struct vm_area_struct*  perfed_vma = NULL;
 
-    mmap_write_lock(perfed_mm);
-    perfed_vma = vma_lookup(perfed_mm, addr);
-    mmap_write_unlock(perfed_mm);
-    mmput(perfed_mm);
+    if (mmap_read_trylock(perfed_mm) == 0) {
+      my_send_sig(1);
+      return 0;
+    }
+    VMA_ITERATOR(perfed_vmi, perfed_mm, addr);
+    for_each_vma_range(perfed_vmi, perfed_vma, end) {
+      if (perfed_vma->vm_flags & VM_EXEC) {
+        struct file* const file = perfed_vma->vm_file;
 
-    if (perfed_vma != NULL) {
-      struct file* file = perfed_vma->vm_file;
+        if (file != NULL) {
+          char* const path_buffer = this_cpu_ptr(&buffer[ 0u ]);
+          char* const file_path   = d_path(&file->f_path, path_buffer, PATH_MAX);
 
-      if (file != NULL) {
-        char* file_path = d_path(&file->f_path, &buffer[ 0u ], sizeof(buffer));
-
-        if (IS_ERR(file_path)) {
-          printk(KERN_INFO "kprobe munmap :: %s addr = 0x%lx len = 0x%lx vm_flags = 0x%lx file = %s", current->comm, addr, len, perfed_vma->vm_flags, "path_error");
-        } else {
-          if ((strstr(file_path, "lib") != NULL) || (strstr(file_path, ".so") != NULL)) {
+          if (IS_ERR(file_path)) {
+            printk(KERN_INFO "kprobe munmap :: %s addr = 0x%lx len = 0x%lx vm_flags = 0x%lx file = %s", current->comm, addr, len, perfed_vma->vm_flags, "path_error");
+          } else {
             printk(KERN_INFO "kprobe munmap :: %s addr = 0x%lx len = 0x%lx vm_flags = 0x%lx file = %s", current->comm, addr, len, perfed_vma->vm_flags, file_path);
-
-            my_send_sig();
           }
-        }
-      } else {
-        if (perfed_vma->vm_flags & VM_EXEC) {
+        } else {
           printk(KERN_INFO "kprobe munmap :: %s addr = 0x%lx len = 0x%lx vm_flags = 0x%lx file = %s", current->comm, addr, len, perfed_vma->vm_flags, "path_null");
-
-          my_send_sig();
         }
+        my_send_sig(0);
+        break;
       }
     }
+    mmap_read_unlock(perfed_mm);
   }
   return 0;
 }
 
 static int mremap_pre(struct kprobe* probe, struct pt_regs* _regs) {
-  struct pt_regs* regs     = ((struct pt_regs*) (_regs->di));
-  unsigned long   addr     = regs->di;
-  unsigned long   old_len  = regs->si;
-  unsigned long   new_len  = regs->dx;
-  unsigned long   flags    = regs->r10;
-  unsigned long   new_addr = regs->r8;
+  const struct pt_regs* const regs     = ((struct pt_regs*) (_regs->di));
+  const unsigned long         addr     = regs->di;
+  const unsigned long         old_len  = regs->si;
+  const unsigned long         new_len  = regs->dx;
+  const unsigned long         flags    = regs->r10;
+  const unsigned long         new_addr = regs->r8;
+  const unsigned long         old_end  = addr + PAGE_ALIGN(old_len);
+  const unsigned long         new_end  = new_addr + PAGE_ALIGN(new_len);
 
-  if (current->pid == perfed_pid) {
-    struct mm_struct*      perfed_mm  = get_task_mm(current);
-    struct vm_area_struct* perfed_vma = NULL;
+  if (current->tgid == perfed_pid) {
+    struct mm_struct* const perfed_mm  = current->mm;
+    struct vm_area_struct*  perfed_vma = NULL;
+    unsigned int            sig_sent   = 0u;
 
-    mmap_write_lock(perfed_mm);
-    perfed_vma = vma_lookup(perfed_mm, addr);
-    mmap_write_unlock(perfed_mm);
-    mmput(perfed_mm);
-
-    if ((perfed_vma != NULL) && (perfed_vma->vm_flags & (VM_EXEC | VM_MAYEXEC))) {
-      printk(KERN_INFO "kprobe mremap :: %s addr = 0x%lx old_len = 0x%lx new_len = 0x%lx flags = 0x%lx new_addr = 0x%lx", current->comm, addr, old_len, new_len, flags, new_addr);
-
-      my_send_sig();
+    if (mmap_read_trylock(perfed_mm) == 0) {
+      my_send_sig(1);
+      return 0;
     }
+    if (sig_sent == 0u) {
+      VMA_ITERATOR(perfed_vmi_old, perfed_mm, addr);
+      for_each_vma_range(perfed_vmi_old, perfed_vma, old_end) {
+        if (perfed_vma->vm_flags & VM_EXEC) {
+          printk(KERN_INFO "kprobe mremap :: %s addr = 0x%lx old_len = 0x%lx new_len = 0x%lx flags = 0x%lx new_addr = 0x%lx", current->comm, addr, old_len, new_len, flags, new_addr);
+
+          sig_sent = 1u;
+          my_send_sig(0);
+          break;
+        }
+      }
+    }
+    if ((sig_sent == 0u) && (flags & MREMAP_FIXED)) {
+      VMA_ITERATOR(perfed_vmi_new, perfed_mm, new_addr);
+      for_each_vma_range(perfed_vmi_new, perfed_vma, new_end) {
+        if (perfed_vma->vm_flags & VM_EXEC) {
+          printk(KERN_INFO "kprobe mremap :: %s addr = 0x%lx old_len = 0x%lx new_len = 0x%lx flags = 0x%lx new_addr = 0x%lx", current->comm, addr, old_len, new_len, flags, new_addr);
+
+          sig_sent = 1u;
+          my_send_sig(0);
+          break;
+        }
+      }
+    }
+    mmap_read_unlock(perfed_mm);
   }
   return 0;
 }
 
 static int mprotect_pre(struct kprobe* probe, struct pt_regs* _regs) {
-  struct pt_regs* regs  = ((struct pt_regs*) (_regs->di));
-  unsigned long   start = regs->di;
-  size_t          len   = ((size_t) (regs->si));
-  unsigned long   prot  = regs->dx;
+  const struct pt_regs* const regs  = ((struct pt_regs*) (_regs->di));
+  const unsigned long         start = regs->di;
+  const size_t                len   = ((size_t) (regs->si));
+  const unsigned long         prot  = regs->dx;
+  const unsigned long         end   = start + PAGE_ALIGN(len);
 
-  if (current->pid == perfed_pid) {
-    if (prot & PROT_EXEC) {
-    } else if ((prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC)) {
-    } else {
+  if (current->tgid == perfed_pid) {
+    const unsigned int exec_cond = ((prot & PROT_EXEC) || ((prot & PROT_READ) && (current->personality & READ_IMPLIES_EXEC))) ? (1u) : (0u);
+
+    struct mm_struct* const perfed_mm  = current->mm;
+    struct vm_area_struct*  perfed_vma = NULL;
+
+    if (mmap_read_trylock(perfed_mm) == 0) {
+      my_send_sig(1);
       return 0;
     }
+    VMA_ITERATOR(perfed_vmi, perfed_mm, start);
+    for_each_vma_range(perfed_vmi, perfed_vma, end) {
+      const unsigned int this_exec_cond = (perfed_vma->vm_flags & VM_EXEC) ? (1u) : (0u);
 
-    struct mm_struct*      perfed_mm  = get_task_mm(current);
-    struct vm_area_struct* perfed_vma = NULL;
+      if (exec_cond != this_exec_cond) {
+        struct file* const file = perfed_vma->vm_file;
 
-    mmap_write_lock(perfed_mm);
-    perfed_vma = vma_lookup(perfed_mm, start);
-    mmap_write_unlock(perfed_mm);
-    mmput(perfed_mm);
+        if (file != NULL) {
+          char* const path_buffer = this_cpu_ptr(&buffer[ 0u ]);
+          char* const file_path   = d_path(&file->f_path, path_buffer, PATH_MAX);
 
-    if (perfed_vma != NULL) {
-      struct file* file = perfed_vma->vm_file;
-
-      if (file != NULL) {
-        char* file_path = d_path(&file->f_path, &buffer[ 0u ], sizeof(buffer));
-
-        if (IS_ERR(file_path)) {
-          printk(KERN_INFO "kprobe mprotect :: %s start = 0x%lx len = 0x%lx prot = 0x%lx file = %s", current->comm, start, len, prot, "path_error");
+          if (IS_ERR(file_path)) {
+            printk(KERN_INFO "kprobe mprotect :: %s start = 0x%lx len = 0x%lx prot = 0x%lx file = %s", current->comm, start, len, prot, "path_error");
+          } else {
+            printk(KERN_INFO "kprobe mprotect :: %s start = 0x%lx len = 0x%lx prot = 0x%lx file = %s", current->comm, start, len, prot, file_path);
+          }
         } else {
-          printk(KERN_INFO "kprobe mprotect :: %s start = 0x%lx len = 0x%lx prot = 0x%lx file = %s", current->comm, start, len, prot, file_path);
-
-          my_send_sig();
+          printk(KERN_INFO "kprobe mprotect :: %s start = 0x%lx len = 0x%lx prot = 0x%lx file = %s", current->comm, start, len, prot, "path_null");
         }
-      } else {
-        printk(KERN_INFO "kprobe mprotect :: %s start = 0x%lx len = 0x%lx prot = 0x%lx file = %s", current->comm, start, len, prot, "path_null");
-
-        my_send_sig();
+        my_send_sig(0);
+        break;
       }
     }
+    mmap_read_unlock(perfed_mm);
   }
   return 0;
 }
 
 static int madvise_pre(struct kprobe* probe, struct pt_regs* _regs) {
-  struct pt_regs* regs     = ((struct pt_regs*) (_regs->di));
-  unsigned long   start    = regs->di;
-  size_t          len_in   = ((size_t) (regs->si));
-  int             behavior = ((int) (regs->dx));
+  const struct pt_regs* const regs     = ((struct pt_regs*) (_regs->di));
+  const unsigned long         start    = regs->di;
+  const size_t                len_in   = ((size_t) (regs->si));
+  const int                   behavior = ((int) (regs->dx));
+  const unsigned long         end      = start + PAGE_ALIGN(len_in);
 
-  if (current->pid == perfed_pid) {
-    struct mm_struct*      perfed_mm  = get_task_mm(current);
-    struct vm_area_struct* perfed_vma = NULL;
+  if (current->tgid == perfed_pid) {
+    struct mm_struct* const perfed_mm  = current->mm;
+    struct vm_area_struct*  perfed_vma = NULL;
 
-    mmap_write_lock(perfed_mm);
-    perfed_vma = vma_lookup(perfed_mm, start);
-    mmap_write_unlock(perfed_mm);
-    mmput(perfed_mm);
-
-    if ((perfed_vma != NULL) && (perfed_vma->vm_flags & VM_EXEC)) {
-      printk(KERN_INFO "kprobe madvise :: %s start = 0x%lx len_in = 0x%lx behavior = %d", current->comm, start, len_in, behavior);
-
-      my_send_sig();
+    if (mmap_read_trylock(perfed_mm) == 0) {
+      my_send_sig(1);
+      return 0;
     }
+    VMA_ITERATOR(perfed_vmi, perfed_mm, start);
+    for_each_vma_range(perfed_vmi, perfed_vma, end) {
+      if (perfed_vma->vm_flags & VM_EXEC) {
+        printk(KERN_INFO "kprobe madvise :: %s start = 0x%lx len_in = 0x%lx behavior = %d", current->comm, start, len_in, behavior);
+
+        my_send_sig(0);
+        break;
+      }
+    }
+    mmap_read_unlock(perfed_mm);
   }
   return 0;
 }
@@ -556,13 +616,17 @@ static int my_mmap(struct file* file, struct vm_area_struct* vma) {
 }
 
 static int my_open(struct inode* inode, struct file* file) {
+  if (current->tgid != perfing_pid) {
+    return -1;
+  }
+
   const u64                 a           = ktime_get_ns();
   struct pid* const         p_pid       = find_get_pid(perfed_pid);
   struct task_struct* const perfed_task = (p_pid != NULL) ? (get_pid_task(p_pid, PIDTYPE_PID)) : (NULL);
 
   if (perfed_task != NULL) {
-    struct pt_regs* const   perfed_regs = task_pt_regs(perfed_task);
-    struct mm_struct* const perfed_mm   = get_task_mm(perfed_task);
+    const struct pt_regs* const perfed_regs = task_pt_regs(perfed_task);
+    struct mm_struct* const     perfed_mm   = get_task_mm(perfed_task);
 
     // perfed
     if (perfed_mm != NULL) {
@@ -603,8 +667,16 @@ static int my_open(struct inode* inode, struct file* file) {
 }
 
 static int my_release(struct inode* inode, struct file* file) {
+  if (current->tgid != perfing_pid) {
+    return -1;
+  }
+
   unmap_mappings(&stk_mapping, 1u);
 
+  if (x_ref == 1u) {
+    module_put(THIS_MODULE);
+    x_ref = 0u;
+  }
   return 0;
 }
 
@@ -615,13 +687,12 @@ static struct file_operations my_fops       = {
   .release = my_release
 };
 static struct cdev            my_cdev;
+static dev_t                  my_cdev_dev;
 static int                    my_cdev_major = 0;
 static struct class*          my_cdev_class = NULL;
 
 static int x_init(void) {
-  dev_t dev;
-
-  perfing_pid = current->pid;
+  perfing_pid = current->tgid;
 
   for (unsigned int i = 0u; i < no_my_kprobes; i++) {
     if (register_kprobe(my_kprobes[ i ]) != 0) {
@@ -632,25 +703,45 @@ static int x_init(void) {
     }
   }
 
-  if (alloc_chrdev_region(&dev, 0, 1u, MY_DEV_NAME) == 0) {
-    my_cdev_major = MAJOR(dev);
-    my_cdev_class = class_create(MY_DEV_NAME);
+  if (alloc_chrdev_region(&my_cdev_dev, 0, 1u, MY_DEV_NAME) != 0) {
+    goto x_init_end_0;
+  }
+  my_cdev_major = MAJOR(my_cdev_dev);
+  my_cdev_class = class_create(MY_DEV_NAME);
+  if (IS_ERR(my_cdev_class)) {
+    goto x_init_end_1;
+  }
+  cdev_init(&my_cdev, &my_fops);
+  my_cdev.owner = THIS_MODULE;
+  if (cdev_add(&my_cdev, MKDEV(my_cdev_major, 0), 1) != 0) {
+    goto x_init_end_2;
+  }
+  if (IS_ERR(device_create(my_cdev_class, NULL, MKDEV(my_cdev_major, 0), NULL, MY_DEV_NAME"-%d", 0))) {
+    goto x_init_end_3;
+  }
 
-    cdev_init(&my_cdev, &my_fops);
-    my_cdev.owner = THIS_MODULE;
-    if (cdev_add(&my_cdev, MKDEV(my_cdev_major, 0), 1) == 0) {
-      if (device_create(my_cdev_class, NULL, MKDEV(my_cdev_major, 0), NULL, MY_DEV_NAME"-%d", 0) != NULL) {
-        do_us_mappings(); map_mappings(&us_mappings[ 0u ], no_us_mappings, 0u); print_mappings(&us_mappings[ 0u ], no_us_mappings);
-        do_ks_mappings(); map_mappings(&ks_mappings[ 0u ], no_ks_mappings, 0u); print_mappings(&ks_mappings[ 0u ], no_ks_mappings);
+  do_us_mappings(); map_mappings(&us_mappings[ 0u ], no_us_mappings, 0u); print_mappings(&us_mappings[ 0u ], no_us_mappings);
+  do_ks_mappings(); map_mappings(&ks_mappings[ 0u ], no_ks_mappings, 0u); print_mappings(&ks_mappings[ 0u ], no_ks_mappings);
 
-        (void) copy_to_user(((void*) (_us_mappings)),    &us_mappings[ 0u ], sizeof(us_mappings));
-        (void) copy_to_user(((void*) (_no_us_mappings)), &no_us_mappings,    sizeof(no_us_mappings));
-        (void) copy_to_user(((void*) (_ks_mappings)),    &ks_mappings[ 0u ], sizeof(ks_mappings));
-        (void) copy_to_user(((void*) (_no_ks_mappings)), &no_ks_mappings,    sizeof(no_ks_mappings));
+  (void) copy_to_user(((void*) (_us_mappings)),    &us_mappings[ 0u ], sizeof(us_mappings));
+  (void) copy_to_user(((void*) (_no_us_mappings)), &no_us_mappings,    sizeof(no_us_mappings));
+  (void) copy_to_user(((void*) (_ks_mappings)),    &ks_mappings[ 0u ], sizeof(ks_mappings));
+  (void) copy_to_user(((void*) (_no_ks_mappings)), &no_ks_mappings,    sizeof(no_ks_mappings));
 
-        return 0;
-      }
-    }
+  if (try_module_get(THIS_MODULE) == 1) {
+    x_ref = 1u;
+  }
+  return 0;
+
+x_init_end_3:
+  cdev_del(&my_cdev);
+x_init_end_2:
+  class_destroy(my_cdev_class);
+x_init_end_1:
+  unregister_chrdev_region(my_cdev_dev, 1u);
+x_init_end_0:
+  for (unsigned int i = 0u; i < no_my_kprobes; i++) {
+    unregister_kprobe(my_kprobes[ i ]);
   }
   return -1;
 }
@@ -662,9 +753,8 @@ static void x_exit(void) {
 
   device_destroy(my_cdev_class, MKDEV(my_cdev_major, 0));
   cdev_del(&my_cdev);
-  class_unregister(my_cdev_class);
   class_destroy(my_cdev_class);
-  unregister_chrdev_region(MKDEV(my_cdev_major, 0), MINORMASK);
+  unregister_chrdev_region(my_cdev_dev, 1u);
 
   unmap_mappings(&us_mappings[ 0u ], no_us_mappings);
   unmap_mappings(&ks_mappings[ 0u ], no_ks_mappings);
