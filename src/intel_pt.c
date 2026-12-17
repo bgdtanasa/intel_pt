@@ -445,35 +445,46 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
                                 const volatile unsigned char* x __attribute__((unused)),
                                 unsigned long long int        n __attribute__((unused))) {
 #endif
-  const unsigned int a = ((is_cyc_eligible(type) == 1u) || (type == INTEL_PT_PKT_CYC)) ? (1u) : (0u);
+  static unsigned long long int ctc_prev = 0llu;
+  const unsigned int            a        = is_cyc_eligible(type);
+  const unsigned int            b        = ((a == 1u) || (type == INTEL_PT_PKT_CYC)) ? (1u) : (0u);
+
+  // Detect OVFs that last at least 256 CTC ticks
+  if (a == 1u) {
+    static unsigned long long int u = 0llu;
+    static unsigned long long int v = 0llu;
+
+    if (type != INTEL_PT_PKT_OVF) {
+      u = cyc_cnt;
+    } else {
+      v = cyc_cnt;
+
+      if ((u != 0llu) && (cbr_factor != 0.0)) {
+        const double long_ovf = ((double) (v - u)) * tsc_factor / cbr_factor / ((double) (tsc_ratio));
+
+        if (long_ovf >= 256.0) {
+          fprintf(stdout, "Long OVF gap detected :: %20.2lf\n", long_ovf);
+        }
+      }
+      u = v;
+    }
+  }
+  // Detect TSC approximation errors
+  if ((type == INTEL_PT_PKT_TSC) && (tsc_approx_ref_prev != 0.0)) {
+    xed_tsc_err(((double) (val)) - tsc_approx_ref_prev);
+  }
 
   tsc_approx_ovf += (type == INTEL_PT_PKT_OVF) ? (1u) : (0u);
 
   if (type == INTEL_PT_PKT_TSC_MTC) {
-    for (unsigned int i = 1u; i < INTEL_PT_PKT_HISTORY; i++) {
-      const unsigned int j = (INTEL_PT_PKT_HISTORY + intel_pt_pkt_hist_idx - i) % INTEL_PT_PKT_HISTORY;
-
-      if (intel_pt_pkt_hist[ j ].type == INTEL_PT_PKT_NONE) {
-        break;
-      } else if ((intel_pt_pkt_hist[ j ].type == INTEL_PT_PKT_MTC) && (intel_pt_pkt_hist[ j ].v.ctc == val)) {
-        if (intel_pt_pkt_hist[ j ].tsc_approx > tsc_ref) {
-#if defined(INTEL_PT_PRINT)
-          fprintf(stdout, "\e[0;31mTSC_REAL_ERR  = %20.2lf\e[0m\n", tsc_ref - intel_pt_pkt_hist[ j ].tsc_approx);
-#endif
-
-          xed_tsc_err(tsc_ref - intel_pt_pkt_hist[ j ].tsc_approx);
-        }
-        break;
-      }
-    }
-
     tsc_approx_en  = 1u;
     tsc_approx_ctc = 0llu;
     tsc_approx_cyc = 0llu;
     tsc_approx_ovf = 0u;
-  } if ((type == INTEL_PT_PKT_MTC) && (tsc_approx_en == 1u)) {
-    static unsigned long long int ctc_prev = 0llu;
-    const unsigned long long int  ctc      = val;
+
+    ctc_prev       = tsc_ref_ctc;
+  } else if ((type == INTEL_PT_PKT_MTC) && (tsc_approx_en == 1u)) {
+    const unsigned long long int ctc = val;
 
     if (tsc_approx_ovf >= 1u) {
       if (ctc_prev < tsc_ref_ctc) {
@@ -491,7 +502,7 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
       tsc_ref_ctc_ovf += (ctc == tsc_ref_ctc) ? (1llu) : (0llu);
     }
 
-    tsc_approx_ctc  = ((double) ((((ctc - tsc_ref_ctc) & 0xFFllu) + (tsc_ref_ctc_ovf << 8llu)) * tsc_ratio));
+    tsc_approx_ctc  = ((double) ((((ctc - tsc_ref_ctc) & 0xFFllu) + (tsc_ref_ctc_ovf << 8llu)) * tsc_ratio)) - ((double) (tsc_ref_fc));
     tsc_approx_cyc  = 0llu;
     tsc_approx_ovf  = 0u;
 
@@ -506,23 +517,15 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
     tsc_approx_ctc = 0llu;
     tsc_approx_cyc = 0llu;
     tsc_approx_ovf = 0u;
-  } else if ((a == 1u) && (tsc_approx_en == 1u)) {
+  } else if ((b == 1u) && (tsc_approx_en == 1u)) {
     tsc_approx_cyc  += cyc_cnt - tsc_ref_cyc_cnt;
     tsc_ref_cyc_cnt  = cyc_cnt;
   }
 
   if (tsc_approx_en == 1u) {
-    tsc_approx_ref      = (cbr_factor != 0.0) ? (tsc_ref + tsc_approx_ctc + ((double) (tsc_approx_cyc)) * base_factor / cbr_factor) : (0.0);
+    tsc_approx_ref      = (cbr_factor != 0.0) ? (tsc_ref + tsc_approx_ctc + ((double) (tsc_approx_cyc)) * tsc_factor / cbr_factor) : (0.0);
     tsc_approx_err      = (tsc_approx_ref < tsc_approx_ref_prev) ? (tsc_approx_ref - tsc_approx_ref_prev) : (0.0);
     tsc_approx_ref_prev = tsc_approx_ref;
-
-    if ((type == INTEL_PT_PKT_TSC) && (tsc_approx_err < 0.0)) {
-#if defined(INTEL_PT_PRINT)
-      fprintf(stdout, "\e[0;31mTSC_REAL_ERR  = %20.2lf\e[0m\n", tsc_approx_err);
-#endif
-
-      xed_tsc_err(tsc_approx_err);
-    }
   } else {
     tsc_approx_ref      = 0.0;
     tsc_approx_err      = 0.0;
@@ -544,9 +547,9 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
           INTEL_PT_PRINT_FMT "%5u %16.2lf %16llu %20.2lf :: %16llu :: %16llx \e[0;31m%8.2lf\e[0m\n",
           intel_pt_pkt_names[ type ],
           intel_pt_pkt_hist_idx,
-          ((a == 1u) && (tsc_approx_en == 1u)) ? (tsc_approx_ctc) : (0.0),
-          ((a == 1u) && (tsc_approx_en == 1u)) ? (tsc_approx_cyc) : (0llu),
-          ((a == 1u) && (tsc_approx_en == 1u)) ? (tsc_approx_ref) : (0.0),
+          ((b == 1u) && (tsc_approx_en == 1u)) ? (tsc_approx_ctc) : (0.0),
+          ((b == 1u) && (tsc_approx_en == 1u)) ? (tsc_approx_cyc) : (0llu),
+          ((b == 1u) && (tsc_approx_en == 1u)) ? (tsc_approx_ref) : (0.0),
           cyc_cnt_ref,
           val,
           tsc_approx_err);
@@ -557,8 +560,8 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
     .v          = {
       .val      = val
     },
-    .cyc_cnt    = (a == 1u) ? (cyc_cnt)        : (0llu),
-    .tsc_approx = (a == 1u) ? (tsc_approx_ref) : (0llu),
+    .cyc_cnt    = (b == 1u) ? (cyc_cnt)        : (0llu),
+    .tsc_approx = (b == 1u) ? (tsc_approx_ref) : (0llu),
 #if defined(INTEL_PT_DBG)
     .x          = x,
     .y          = *x,
