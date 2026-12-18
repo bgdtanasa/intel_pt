@@ -72,6 +72,9 @@ unwind_again:
   }
   dwarf_unwind = inst->dwarf_unwind;
   if (dwarf_unwind != NULL) {
+    if (unwind_insts->no_insts >= MAX_NO_UNWIND_INSTS) {
+      fprintf(stderr, "Full unwind\n"); for (;;) {}
+    }
     unwind_insts->insts[ unwind_insts->no_insts++ ] = inst;
 
     // computing cfa

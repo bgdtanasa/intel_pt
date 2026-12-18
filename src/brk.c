@@ -82,7 +82,17 @@ static void* brking_main(void* args) {
   if (ret == 0) {
     // Setting up the DR0-3 and DR7 registers
     if (ptrace(PTRACE_ATTACH, perfed_pid, NULL, NULL) != -1l) {
+waitpid_again:
       if ((waitpid(perfed_pid, &status, 0) == perfed_pid) && (WIFSTOPPED(status))) {
+        const int sig = WSTOPSIG(status);
+
+        if (sig != SIGSTOP) {
+          if (ptrace(PTRACE_CONT, perfed_pid, NULL, sig) == -1l) {
+            fprintf(stderr, "PTRACE_CONT failed %s\n", strerror(errno)); for (;;) {}
+          }
+          goto waitpid_again;
+        }
+
         const unsigned long long int dr7 = (1llu <<  0llu) | (1llu <<  2llu) | (1llu <<  4llu) | (1llu <<  6llu) |
                                            (0llu << 16llu) | (0llu << 20llu) | (0llu << 24llu) | (0llu << 28llu) |
                                            (0llu << 18llu) | (0llu << 22llu) | (0llu << 26llu) | (0llu << 30llu);

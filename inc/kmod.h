@@ -1,11 +1,8 @@
 #ifndef _KMOD_
 #define _KMOD_
 
-#include <signal.h>
-
-#define MAX_NO_US_MAPPINGS (256u)
-#define MAX_NO_KS_MAPPINGS (512u)
-#define MAX_NAME_LEN       (128u)
+#define MAX_NO_MAPPINGS (512u)
+#define MAX_NAME_LEN    (128u)
 
 typedef struct __attribute__ ((__packed__)) {
   char          name[ MAX_NAME_LEN ];
@@ -18,9 +15,9 @@ typedef struct __attribute__ ((__packed__)) {
 } mapping_t;
 
 extern unsigned long perfed_pgd;
-extern mapping_t     us_mappings[ MAX_NO_US_MAPPINGS ];
+extern mapping_t     us_mappings[ MAX_NO_MAPPINGS ];
 extern unsigned int  no_us_mappings;
-extern mapping_t     ks_mappings[ MAX_NO_KS_MAPPINGS ];
+extern mapping_t     ks_mappings[ MAX_NO_MAPPINGS ];
 extern unsigned int  no_ks_mappings;
 
 extern unsigned long long int vm_us;

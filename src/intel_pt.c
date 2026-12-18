@@ -14,6 +14,7 @@
 #include <string.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <unistd.h>
 
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -257,7 +258,6 @@ static double last_tsc_pgd;
 static unsigned long long int cyc_cnt_ref;
 
 double tsc_factor;
-double base_factor;
 double cbr_factor;
 
 intel_pt_status_t intel_pt_status = INTEL_PT_STATUS_DISABLE;
@@ -1038,7 +1038,6 @@ decode_again:
     if ((n >= 4llu) && (*x_16 == CBR)) {
       cbr         = ((unsigned long long int) (x[ 2u ]));
       tsc_factor  = ((double) (tsc_hz)) / 1e9;
-      base_factor = ((double) (base_hz)) / 1e9;
       cbr_factor  = ((double) (cbr * bus_hz)) / 1e9;
 
 #if defined(INTEL_PT_PRINT)
@@ -1073,22 +1072,46 @@ decode_again:
       n -= 2llu;
       goto decode_again;
     }
-    if ((n >= 10llu) && (((*x_16) & PTW_MASK) == PTW)) {
-      const unsigned long long int ptw = (((unsigned long long int) (x[ 9u ])) << 56llu) |
-                                         (((unsigned long long int) (x[ 8u ])) << 48llu) |
-                                         (((unsigned long long int) (x[ 7u ])) << 40llu) |
-                                         (((unsigned long long int) (x[ 6u ])) << 32llu) |
-                                         (((unsigned long long int) (x[ 5u ])) << 24llu) |
-                                         (((unsigned long long int) (x[ 4u ])) << 16llu) |
-                                         (((unsigned long long int) (x[ 3u ])) <<  8llu) |
-                                         (((unsigned long long int) (x[ 2u ])) <<  0llu);
+    if ((n >= 2llu) && (((*x_16) & PTW_MASK) == PTW)) {
+      const unsigned int     ptw_bytes = (((unsigned int) (x[ 1u ])) >> 5u) & 0x03u;
+      unsigned long long int ptw;
 
       last_ptw_fup = (((unsigned int) (x[ 1u ])) >> 7u) & 0x01u;
+      switch (ptw_bytes) {
+        case 0u: {
+          if (n >= 6llu) {
+            ptw = (((unsigned long long int) (x[ 5u ])) << 24llu) |
+                  (((unsigned long long int) (x[ 4u ])) << 16llu) |
+                  (((unsigned long long int) (x[ 3u ])) <<  8llu) |
+                  (((unsigned long long int) (x[ 2u ])) <<  0llu);
+            record_intel_pt_pkt(INTEL_PT_PKT_PTW, ptw, cyc_cnt_ref, x, n); last_intel_pt_pkt_ptw = last_intel_pt_pkt;
+            x += 6llu;
+            n -= 6llu;
+            goto decode_again;
+          }
+        } break;
 
-      record_intel_pt_pkt(INTEL_PT_PKT_PTW, ptw, cyc_cnt_ref, x, n); last_intel_pt_pkt_ptw = last_intel_pt_pkt;
-      x += 10llu;
-      n -= 10llu;
-      goto decode_again;
+        case 1u: {
+          if (n >= 10llu) {
+            ptw = (((unsigned long long int) (x[ 9u ])) << 56llu) |
+                  (((unsigned long long int) (x[ 8u ])) << 48llu) |
+                  (((unsigned long long int) (x[ 7u ])) << 40llu) |
+                  (((unsigned long long int) (x[ 6u ])) << 32llu) |
+                  (((unsigned long long int) (x[ 5u ])) << 24llu) |
+                  (((unsigned long long int) (x[ 4u ])) << 16llu) |
+                  (((unsigned long long int) (x[ 3u ])) <<  8llu) |
+                  (((unsigned long long int) (x[ 2u ])) <<  0llu);
+            record_intel_pt_pkt(INTEL_PT_PKT_PTW, ptw, cyc_cnt_ref, x, n); last_intel_pt_pkt_ptw = last_intel_pt_pkt;
+            x += 10llu;
+            n -= 10llu;
+            goto decode_again;
+          }
+        } break;
+
+        default: {
+          fprintf(stderr, "Invalid PTW bytes %u\n", ptw_bytes); for (;;) {}
+        } break;
+      }
     }
     if ((n >= 2llu) && (*x_8 == MODE)) {
       const unsigned int        leaf_id  = ((unsigned int) (x[ 1u ])) >> 5u;
@@ -1388,7 +1411,7 @@ void intel_pt_disable(const int intel_pt_fd) {
 
       fprintf(stdout, "intel_pt.bin mmap size = %llu MB\n", p_sz / 1024llu / 1024llu);
       if (p_sz != 0llu) {
-        p = mmap(NULL, ((size_t) (p_sz)), PROT_READ | PROT_WRITE, MAP_PRIVATE, fileno(intel_pt_fp), 0);
+        p = mmap(NULL, ((size_t) (p_sz)), PROT_READ, MAP_PRIVATE, fileno(intel_pt_fp), 0);
         if (p != MAP_FAILED) {
           unsigned long long int       n;
           const unsigned long long int n_max              = ((unsigned long long int) (stat.st_size));

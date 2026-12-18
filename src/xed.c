@@ -523,6 +523,9 @@ void parse_dwarf(const char* const xed_file, const unsigned long long int base_a
               fprintf(stderr, "0 dwarf_cfa_err\n"); for (;;) {}
             }
           } else {
+            if (cfa_reg >= MAX_NO_REGS) {
+              fprintf(stderr, "Invalid cfa_reg = %2u\n", cfa_reg); for (;;) {}
+            }
             dwarf_unwinds[ no_dwarf_unwinds ].base_addr        = base_addr;
             dwarf_unwinds[ no_dwarf_unwinds ].addr             = base_addr + addr;
             dwarf_unwinds[ no_dwarf_unwinds ].cfa.rule         = CFA_RULE_REG;
@@ -530,6 +533,9 @@ void parse_dwarf(const char* const xed_file, const unsigned long long int base_a
             dwarf_unwinds[ no_dwarf_unwinds ].cfa.s.reg_offset = 0;
           }
         } else {
+          if (cfa_reg >= MAX_NO_REGS) {
+            fprintf(stderr, "Invalid cfa_reg = %2u\n", cfa_reg); for (;;) {}
+          }
           dwarf_unwinds[ no_dwarf_unwinds ].base_addr        = base_addr;
           dwarf_unwinds[ no_dwarf_unwinds ].addr             = base_addr + addr;
           dwarf_unwinds[ no_dwarf_unwinds ].cfa.rule         = CFA_RULE_REG;
@@ -542,6 +548,9 @@ void parse_dwarf(const char* const xed_file, const unsigned long long int base_a
 reg_again:
         n = sscanf(a, "R%u=[DW_OP_%[^\n]", &reg_idx, b);
         if (n == 2) {
+          if (reg_idx >= MAX_NO_REGS) {
+            fprintf(stderr, "Invalid reg_idx = %2u\n", reg_idx); for (;;) {}
+          }
           regs[ reg_idx ] = (dwarf_reg_t) {
             .rule  = REG_RULE_EXP
           };
@@ -549,6 +558,9 @@ reg_again:
         } else {
           n = sscanf(a, "R%u=[CFA%d]%[^\n]", &reg_idx, &reg_idx_cfa, b);
           if ((n == 3) || ((n == 2) && (b[ 0u ] == '\0'))) {
+            if (reg_idx >= MAX_NO_REGS) {
+              fprintf(stderr, "Invalid reg_idx = %2u\n", reg_idx); for (;;) {}
+            }
             regs[ reg_idx ] = (dwarf_reg_t) {
               .rule  = REG_RULE_CFA,
               .u     = {
@@ -558,6 +570,9 @@ reg_again:
           } else if (n <= 2) {
             n = sscanf(a, "R%u=R%u%[^\n]", &reg_idx, &reg_idx_reg, b);
             if ((n == 3) || ((n == 2) && (b[ 0u ] == '\0'))) {
+              if (reg_idx >= MAX_NO_REGS) {
+                fprintf(stderr, "Invalid reg_idx = %2u\n", reg_idx); for (;;) {}
+              }
               regs[ reg_idx ] = (dwarf_reg_t) {
                 .rule  = REG_RULE_REG,
                 .u     = {
@@ -567,6 +582,9 @@ reg_again:
             } else if (n <= 1) {
               n = sscanf(a, "R%u=X%[^\n]", &reg_idx, b);
               if ((n == 2) || ((n == 1) && (b[ 0u ] == '\0'))) {
+                if (reg_idx >= MAX_NO_REGS) {
+                  fprintf(stderr, "Invalid reg_idx = %2u\n", reg_idx); for (;;) {}
+                }
                 regs[ reg_idx ] = (dwarf_reg_t) {
                   .rule  = REG_RULE_UNDEFINED
                 };

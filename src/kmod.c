@@ -11,9 +11,9 @@
 #define MAX_PARAMS_SZ (512u)
 
 unsigned long    perfed_pgd;
-mapping_t        us_mappings[ MAX_NO_US_MAPPINGS ];
+mapping_t        us_mappings[ MAX_NO_MAPPINGS ];
 unsigned int     no_us_mappings;
-mapping_t        ks_mappings[ MAX_NO_KS_MAPPINGS ];
+mapping_t        ks_mappings[ MAX_NO_MAPPINGS ];
 unsigned int     no_ks_mappings;
 static mapping_t stk_mapping;
 

@@ -12,10 +12,8 @@ MODULE_AUTHOR("Bogdan Tanasa");
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("");
 
-#define MAX_NO_US_MAPPINGS (256u)
-#define MAX_NO_KS_MAPPINGS (512u)
-#define MAX_NAME_LEN       (128u)
-#define MAX_NO_STK_PAGES   (128u)
+#define MAX_NO_MAPPINGS (512u)
+#define MAX_NAME_LEN    (128u)
 
 #define MY_DEV_NAME "my_char"
 
@@ -31,9 +29,9 @@ typedef struct __attribute__ ((__packed__)) {
 
 static DEFINE_PER_CPU(char[ PATH_MAX ], buffer);
 
-static mapping_t    us_mappings[ MAX_NO_US_MAPPINGS ];
+static mapping_t    us_mappings[ MAX_NO_MAPPINGS ];
 static unsigned int no_us_mappings;
-static mapping_t    ks_mappings[ MAX_NO_KS_MAPPINGS ];
+static mapping_t    ks_mappings[ MAX_NO_MAPPINGS ];
 static unsigned int no_ks_mappings;
 static mapping_t    stk_mapping;
 
@@ -89,6 +87,9 @@ static void add_mapping(const char* const            _name,
                         struct vm_area_struct* const vma,
                         mapping_t* const             mappings,
                         unsigned int* const          no_mappings) {
+  if (*no_mappings >= MAX_NO_MAPPINGS) {
+    return;
+  }
   const char* name = _name;
 
   if ((addr == 0lu) || (sz == 0lu)) {

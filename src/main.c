@@ -371,6 +371,7 @@ waitpid_again_1:
       if (perfed_pid_wait == perfed_pid) {
         if (WIFSTOPPED(status)) {
           const int sig = WSTOPSIG(status);
+
           if (sig == SIGSTOP) {
             perfed_kmod(perfed_pid);
             if (ptrace(PTRACE_DETACH, perfed_pid, NULL, NULL) == -1l) {
@@ -505,6 +506,7 @@ waitpid_again_2:
                   if (perfed_pid_wait == perfed_pid) {
                     if (WIFSTOPPED(status)) {
                       const int sig = WSTOPSIG(status);
+
                       if (sig == SIGSTOP) {
                         unwind_insts_t* unwind_insts = NULL;
 
@@ -891,25 +893,30 @@ static void perfed_setup(void) {
 }
 
 static void sig_action_SIGSEGV(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
-  fprintf(stdout, "SIG = %s\n", "Invalid Mapping");
+  const char msg[] = "Mapping Invalid\n";
 
+  write(STDERR_FILENO, msg, sizeof(msg) - 1u);
   __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_MAPPING_INVALID, __ATOMIC_RELEASE);
+  for (;;) {}
 }
 
 static void sig_action_SIGINT(int sig_no __attribute__((unused)), siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
-  fprintf(stdout, "SIG = %s\n", "Ctrl + C");
+  const char msg[] = "Ctrl + C\n";
 
+  write(STDERR_FILENO, msg, sizeof(msg) - 1u);
   __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_INT, __ATOMIC_RELEASE);
 }
 
 static void sig_action_SIGRT(int sig_no, siginfo_t* sig_info __attribute__((unused)), void* u_ctx __attribute__((unused))) {
   if (sig_no == SIGRTMIN + 0) {
-    fprintf(stdout, "SIG = %s\n", "Modified executable mapping");
+    const char msg[] = "Mapping Modified\n";
 
+    write(STDERR_FILENO, msg, sizeof(msg) - 1u);
     __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_MAPPING_MODIFIED, __ATOMIC_RELEASE);
   } else if (sig_no == SIGRTMIN + 1) {
-    fprintf(stdout, "SIG = %s\n", "Busy mapping");
+    const char msg[] = "Mapping Busy\n";
 
+    write(STDERR_FILENO, msg, sizeof(msg) - 1u);
     __atomic_store_n(&perfed_status, PERFED_STATUS_SIG_MAPPING_BUSY, __ATOMIC_RELEASE);
   }
 }
