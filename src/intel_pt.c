@@ -775,6 +775,11 @@ static unsigned long long int intel_pt_decode_online(const volatile unsigned cha
   const volatile unsigned char* x_orig = x;
 #endif
   const unsigned long long int  n_orig = n;
+#if !defined(EN_INTEL_PT_ONLINE)
+  double                        n_ratio        = 0.0;
+  unsigned int                  n_ratio_uint_a = 0u;
+  unsigned int                  n_ratio_uint_b = 0xFFFFFFFFu;
+#endif
 
   const volatile unsigned int*       x_32;
   const volatile unsigned short int* x_16;
@@ -810,6 +815,15 @@ decode_again:
       print_intel_pt_bytes(x, n, n_orig);
       print_intel_pt_pkts();
       fprintf(stderr, "0 intel_pt_decode error\n"); for (;;) {}
+    }
+#endif
+
+#if !defined(EN_INTEL_PT_ONLINE)
+    n_ratio        = 100.0 * ((double) (n_orig - n)) / ((double) (n_orig));
+    n_ratio_uint_a = ((unsigned int) (n_ratio));
+    if (n_ratio_uint_a != n_ratio_uint_b) {
+      fprintf(stdout, "%6.2lf%% intel pt bytes have been consumed\n", n_ratio);
+      n_ratio_uint_b = n_ratio_uint_a;
     }
 #endif
 
@@ -1376,13 +1390,16 @@ void intel_pt_disable(const int intel_pt_fd) {
       if (p_sz != 0llu) {
         p = mmap(NULL, ((size_t) (p_sz)), PROT_READ | PROT_WRITE, MAP_PRIVATE, fileno(intel_pt_fp), 0);
         if (p != MAP_FAILED) {
-          unsigned long long int n;
-          const perfed_status_t  prev_perfed_status = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
+          unsigned long long int       n;
+          const unsigned long long int n_max              = ((unsigned long long int) (stat.st_size));
+          const perfed_status_t        prev_perfed_status = __atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE);
 
           __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING, __ATOMIC_RELEASE);
-          n = intel_pt_decode_online(((const volatile unsigned char*) (p)), ((unsigned long long int) (stat.st_size)), 0llu, NULL);
+          n = intel_pt_decode_online(((const volatile unsigned char*) (p)), n_max, 0llu, NULL);
           if (n != 0llu) {
-            fprintf(stdout, "%llu intel_pt bytes remaining\n", n);
+            const double n_ratio = ((double) (n_max - n)) / ((double) (n_max));
+
+            fprintf(stdout, "%6.2lf%% intel_pt bytes have been consumed\n", n_ratio * 100.0);
           }
           __atomic_store_n(&perfed_status, prev_perfed_status, __ATOMIC_RELEASE);
 
