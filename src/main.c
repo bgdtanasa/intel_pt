@@ -254,10 +254,6 @@ static __u64 last_switch_in;
 static __u64 last_switch_out;
 #endif
 
-#if defined(EN_PTRACE_UNWIND)
-static struct user_regs_struct ptrace_uregs;
-#endif
-
 static void perfed_msr(void) {
   char fd_name[ 128u ];
 
@@ -346,10 +342,11 @@ static void* perfing_main(void* args __attribute__((unused))) {
     __u64       perf_record_sz = 0llu;
 
     int status;
-#if defined(EN_PTRACE_UNWIND)
-    unsigned long long int perfed_ptrace_tsc;
-    unsigned long long int perfed_attach_tsc;
-    unsigned long long int perfed_detach_tsc;
+#if defined(EN_PTRACE_UNWIND) && !defined(EN_PTRACE_BRK)
+    unsigned long long int  perfed_ptrace_tsc;
+    unsigned long long int  perfed_attach_tsc;
+    unsigned long long int  perfed_detach_tsc;
+    struct user_regs_struct perfed_uregs;
 #endif
 
     fprintf(stdout,
@@ -491,7 +488,7 @@ waitpid_again_1:
               if (aux_util > aux_util_max) {
                 aux_util_max = aux_util;
               }
-#if defined(EN_PTRACE_UNWIND)
+#if defined(EN_PTRACE_UNWIND) && !defined(EN_PTRACE_BRK)
               if ((__atomic_load_n(&perfed_status, __ATOMIC_ACQUIRE) == PERFED_STATUS_RUNNING) && (intel_pt_status == INTEL_PT_STATUS_ENABLE) && (unwind_queue[ unwind_queue_head ].no_insts == 0u)) {
                 perfed_ptrace_tsc = read_tsc();
 
@@ -514,13 +511,13 @@ waitpid_again_2:
                         __atomic_store_n(&perfed_status, PERFED_STATUS_RUNNING_PTRACING, __ATOMIC_RELEASE);
 
                         errno = 0;
-                        ret   = ptrace(PTRACE_GETREGS, perfed_pid, NULL, &ptrace_uregs);
+                        ret   = ptrace(PTRACE_GETREGS, perfed_pid, NULL, &perfed_uregs);
                         if (ret == -1l) {
                           fprintf(stderr, "PTRACE_GETREGS failed %s\n", strerror(errno)); for (;;) {}
                         } else {
                           //const unsigned long long u = read_tsc();
 
-                          unwind_insts = unwind(perfed_pid, &ptrace_uregs);
+                          unwind_insts = unwind(perfed_pid, &perfed_uregs);
                           //fprintf(stdout, "unwinding %6u frames in %12.2lf us\n", unwind_insts->no_insts, ((double) (read_tsc() - u)) * tsc_hz_ns / 1000.0);
                         }
                         errno = 0;

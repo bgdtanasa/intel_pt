@@ -535,7 +535,7 @@ static void record_intel_pt_pkt(intel_pt_pkt_type_t           type,
 #if defined(EN_SW_UTIL)
   xed_tid_switch(tsc_approx_ref);
 #endif
-#if defined(EN_PTRACE_UNWIND)
+#if defined(EN_PTRACE_UNWIND) && !defined(EN_PTRACE_BRK)
   xed_unwind(tsc_approx_ref);
 #endif
 #if defined(EN_PTRACE_BRK)

@@ -1319,7 +1319,7 @@ const inst_t* xed_unwind_find_inst(const unsigned long long int addr) {
   return NULL;
 }
 
-#if defined(EN_PTRACE_UNWIND)
+#if defined(EN_PTRACE_UNWIND) && !defined(EN_PTRACE_BRK)
 void xed_unwind(const double tsc) {
   unwind_insts_t* const unwind_insts = &unwind_queue[ unwind_queue_tail ];
   const double          ptrace_tsc   = ((double) (unwind_insts->ptrace_tsc));
@@ -1364,7 +1364,9 @@ void xed_unwind(const double tsc) {
     print_call_stack(branches_fp);
   }
 }
+#endif
 
+#if defined(EN_PTRACE_UNWIND)
 const dwarf_unwind_t* xed_unwind_find_dwarf(const unsigned long long int addr) {
   signed long long int   a = 0ll;
   signed long long int   b = ((signed long long int) (no_dwarf_unwinds - 1llu));
@@ -1424,6 +1426,25 @@ void xed_brk(const double tsc) {
 
     if ((brk_tsc != 0llu) && (tsc >= ((double) (brk_tsc)))) {
       fprintf(branches_fp, "BRK :: %20.2lf %16llx\n", ((double) (brk_tsc)), brk->addr);
+#if defined(EN_PTRACE_UNWIND)
+      if (brk->unwind_insts != NULL) {
+        for (unsigned int i = 0u; i < brk->unwind_insts->no_insts; i++) {
+          const inst_t* const inst = brk->unwind_insts->insts[ i ];
+
+          fprintf(branches_fp,
+                  "\t%16llx %08llx_%s ([%s %016llx])\n",
+                  inst->addr,
+                  inst->addr - inst->base_addr,
+                  inst->binary,
+                  inst->binary,
+                  (inst->dwarf_unwind != NULL) ? (inst->dwarf_unwind->addr - inst->dwarf_unwind->base_addr) : (0llu));
+        }
+#if defined(EN_INTEL_PT_ONLINE)
+        memset(brk->unwind_insts, 0, sizeof(unwind_insts_t));
+        unwind_queue_tail = (unwind_queue_tail + 1u) % UNWIND_QUEUE_LEN;
+#endif
+      }
+#endif
 
       brk_queue_tail = (brk_queue_tail + 1u) % BRK_QUEUE_LEN;
       __atomic_store_n(&brk->tsc, 0llu, __ATOMIC_RELEASE);

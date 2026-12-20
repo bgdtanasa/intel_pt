@@ -140,6 +140,9 @@ waitpid_again:
 
                   if (__atomic_load_n(&brk_info->tsc, __ATOMIC_ACQUIRE) == 0llu) {
                     if (ptrace(PTRACE_GETREGS, perfed_pid, NULL, &brk_info->uregs) != -1l) {
+#if defined(EN_PTRACE_UNWIND)
+                      brk_info->unwind_insts = unwind(perfed_pid, &brk_info->uregs);
+#endif
                       brk_info->addr = brks[ i ].addr;
                       brk_queue_head = (brk_queue_head + 1u) % BRK_QUEUE_LEN;
                       __atomic_store_n(&brk_info->tsc, brk_tsc, __ATOMIC_RELEASE);

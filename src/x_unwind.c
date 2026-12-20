@@ -38,6 +38,8 @@ unwind_insts_t* unwind(const int                            perfed_pid,
   const dwarf_unwind_t*  dwarf_unwind;
   unwind_insts_t* const  unwind_insts = &unwind_queue[ unwind_queue_head ];
 
+  memset(unwind_insts, 0, sizeof(unwind_insts_t));
+
   cfa_regs[  0u ] = ((unsigned long long int) (uregs->rax));
   cfa_regs[  1u ] = ((unsigned long long int) (uregs->rdx));
   cfa_regs[  2u ] = ((unsigned long long int) (uregs->rcx));
@@ -58,7 +60,7 @@ unwind_insts_t* unwind(const int                            perfed_pid,
 
 unwind_again:
   if (cfa_regs[ 16u ] == 0llu) {
-    return NULL;
+    goto unwind_done;
   }
   if ((unwind_cache[ cfa_regs[ 16u ] & CACHE_MASK ] != NULL) && (unwind_cache[ cfa_regs[ 16u ] & CACHE_MASK ]->addr == cfa_regs[ 16u ])) {
     inst = unwind_cache[ cfa_regs[ 16u ] & CACHE_MASK ];

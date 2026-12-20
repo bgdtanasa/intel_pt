@@ -2,10 +2,17 @@
 #define _BRK_
 
 #include "xed.h"
+#if defined(EN_PTRACE_UNWIND)
+#include "x_unwind.h"
+#endif
 
 #include <sys/user.h>
 
+#if defined(EN_PTRACE_UNWIND)
+#define BRK_QUEUE_LEN (UNWIND_QUEUE_LEN)
+#else
 #define BRK_QUEUE_LEN (8192u)
+#endif
 
 typedef enum {
   BRK_STATUS_THREAD_NOT_CREATED = 0,
@@ -18,6 +25,9 @@ typedef struct {
   unsigned long long int  tsc;
   unsigned long long int  addr;
   struct user_regs_struct uregs;
+#if defined(EN_PTRACE_UNWIND)
+  unwind_insts_t*         unwind_insts;
+#endif
 } brk_info_t;
 
 extern int                   brking_cpu;
