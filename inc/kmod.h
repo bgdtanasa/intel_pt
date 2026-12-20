@@ -10,6 +10,7 @@ typedef struct __attribute__ ((__packed__)) {
   unsigned long sz;
   unsigned long perfing_addr;
 
+  // Kernel space pointers
   void*         vma;
   void*         perfing_vma;
 } mapping_t;

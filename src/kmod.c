@@ -58,16 +58,17 @@ void perfed_kmod(const int perfed_pid) {
     if (ret == 0l) {
       fprintf(stdout, " finit_module(%s) success\n", module_name);
 
+      my_char_fd = open("/dev/my_char-0", O_RDWR);
+      if (my_char_fd == -1) {
+        fprintf(stderr, "open(/dev/my_char-0) failed :: %s\n", strerror(errno)); for (;;) {}
+      }
+
       vm_us        = 0x00007FFFFFFFFFFFllu + 1llu;
       vm_kernel_ks = ((unsigned long long int) (ks_mappings[ 0u ].addr));
       vm_kernel_ke = vm_kernel_ks + ((unsigned long long int) (ks_mappings[ 0u ].sz));
       vm_kernel_ms = ((unsigned long long int) (ks_mappings[ 1u ].addr));
       vm_kernel_me = ((unsigned long long int) (ks_mappings[ no_ks_mappings - 1u ].addr + ks_mappings[ no_ks_mappings - 1u ].sz));
 
-      my_char_fd = open("/dev/my_char-0", O_RDWR);
-      if (my_char_fd == -1) {
-        fprintf(stderr, "open(/dev/my_char-0) failed :: %s\n", strerror(errno)); for (;;) {}
-      }
       fprintf(stdout, "====== KMOD ======\n");
       fprintf(stdout, "perfed_pgd     = %16lx\n", perfed_pgd);
       fprintf(stdout, "my_char_fd     = %16d\n", my_char_fd);
@@ -111,7 +112,7 @@ unsigned long long int kmod_find_stk_addr(const unsigned long long int addr) {
     return 0llu;
   }
 
-  if ((stk_mapping.addr <= addr) && (addr < stk_mapping.addr + stk_mapping.sz)) {
+  if ((stk_mapping.addr <= addr) && (addr - stk_mapping.addr <= stk_mapping.sz - 8lu)) {
     return ((unsigned long long int) (stk_mapping.perfing_addr + addr - stk_mapping.addr));
   }
 

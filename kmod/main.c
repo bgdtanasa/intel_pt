@@ -44,7 +44,8 @@ static unsigned long _ks_mappings;
 static unsigned long _no_ks_mappings;
 static unsigned long _stk_mapping;
 
-static unsigned int x_ref = 0u;
+static struct mutex*     module_mutex;
+static struct list_head* modules;
 
 module_param(perfed_pid,      int,   0644);
 module_param(_perfed_pgd,     ulong, 0644);
@@ -325,8 +326,6 @@ static void do_us_mappings(void) {
 static void do_ks_mappings(void) {
   const unsigned long _text  = kallsyms_lookup_name("_text");
   const unsigned long _etext = kallsyms_lookup_name("_etext");
-  struct mutex* const     module_mutex = (struct mutex*) kallsyms_lookup_name("module_mutex");
-  struct list_head* const modules      = (struct list_head*) kallsyms_lookup_name("modules");
   struct kprobe_insn_cache* const kprobe_insn_slots    = (struct kprobe_insn_cache*) kallsyms_lookup_name("kprobe_insn_slots");
   struct kprobe_insn_cache* const kprobe_optinsn_slots = (struct kprobe_insn_cache*) kallsyms_lookup_name("kprobe_optinsn_slots");
 
@@ -339,7 +338,6 @@ static void do_ks_mappings(void) {
   // kprobe_optinsn_slots
   iterate_kprobe_insn_cache(kprobe_optinsn_slots);
   // module code
-  mutex_lock(module_mutex);
   list_for_each_entry(module, modules, list) {
     if ((module->state == MODULE_STATE_LIVE) || (module->state == MODULE_STATE_COMING)) {
       add_mapping(&module->name[ 0u ],
@@ -350,7 +348,6 @@ static void do_ks_mappings(void) {
                   &no_ks_mappings);
     }
   }
-  mutex_unlock(module_mutex);
 }
 
 static int mmap_pre(struct kprobe* probe, struct pt_regs* _regs) {
@@ -621,6 +618,16 @@ static int my_open(struct inode* inode, struct file* file) {
     return -1;
   }
 
+  // Keep the module_mutex until my_release to prevent modules being added or removed
+  mutex_lock(module_mutex);
+  do_us_mappings(); map_mappings(&us_mappings[ 0u ], no_us_mappings, 0u); print_mappings(&us_mappings[ 0u ], no_us_mappings);
+  do_ks_mappings(); map_mappings(&ks_mappings[ 0u ], no_ks_mappings, 0u); print_mappings(&ks_mappings[ 0u ], no_ks_mappings);
+
+  (void) copy_to_user(((void*) (_us_mappings)),    &us_mappings[ 0u ], sizeof(us_mappings));
+  (void) copy_to_user(((void*) (_no_us_mappings)), &no_us_mappings,    sizeof(no_us_mappings));
+  (void) copy_to_user(((void*) (_ks_mappings)),    &ks_mappings[ 0u ], sizeof(ks_mappings));
+  (void) copy_to_user(((void*) (_no_ks_mappings)), &no_ks_mappings,    sizeof(no_ks_mappings));
+
   const u64                 a           = ktime_get_ns();
   struct pid* const         p_pid       = find_get_pid(perfed_pid);
   struct task_struct* const perfed_task = (p_pid != NULL) ? (get_pid_task(p_pid, PIDTYPE_PID)) : (NULL);
@@ -673,11 +680,8 @@ static int my_release(struct inode* inode, struct file* file) {
   }
 
   unmap_mappings(&stk_mapping, 1u);
+  mutex_unlock(module_mutex);
 
-  if (x_ref == 1u) {
-    module_put(THIS_MODULE);
-    x_ref = 0u;
-  }
   return 0;
 }
 
@@ -721,17 +725,9 @@ static int x_init(void) {
     goto x_init_end_3;
   }
 
-  do_us_mappings(); map_mappings(&us_mappings[ 0u ], no_us_mappings, 0u); print_mappings(&us_mappings[ 0u ], no_us_mappings);
-  do_ks_mappings(); map_mappings(&ks_mappings[ 0u ], no_ks_mappings, 0u); print_mappings(&ks_mappings[ 0u ], no_ks_mappings);
+  module_mutex = (struct mutex*) kallsyms_lookup_name("module_mutex");
+  modules      = (struct list_head*) kallsyms_lookup_name("modules");
 
-  (void) copy_to_user(((void*) (_us_mappings)),    &us_mappings[ 0u ], sizeof(us_mappings));
-  (void) copy_to_user(((void*) (_no_us_mappings)), &no_us_mappings,    sizeof(no_us_mappings));
-  (void) copy_to_user(((void*) (_ks_mappings)),    &ks_mappings[ 0u ], sizeof(ks_mappings));
-  (void) copy_to_user(((void*) (_no_ks_mappings)), &no_ks_mappings,    sizeof(no_ks_mappings));
-
-  if (try_module_get(THIS_MODULE) == 1) {
-    x_ref = 1u;
-  }
   return 0;
 
 x_init_end_3:
