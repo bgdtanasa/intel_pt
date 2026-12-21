@@ -185,6 +185,8 @@ waitpid_again:
         }
       }
     }
+  } else {
+    fprintf(stderr, "pthread_setaffinity_np failed %s\n", strerror(ret));
   }
 
   fprintf(stdout, "no_skipped_brks = %6u\n", no_skipped_brks);

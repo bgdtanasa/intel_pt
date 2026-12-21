@@ -46,7 +46,7 @@ char* parse_dwarf_exp(const char* const line,
   char* b = &buffer_1[ 0u ];
   char* c = NULL;
 
-  dwarf_stk_t* dwarf_stk = (dwarf_stk_t*) malloc(sizeof(dwarf_stk_t));
+  dwarf_stk_t* const dwarf_stk = (dwarf_stk_t*) malloc(sizeof(dwarf_stk_t));
   memset(dwarf_stk, 0, sizeof(dwarf_stk_t));
 
   strcpy(a, line);
@@ -126,6 +126,8 @@ exp_again:
     } else {
       fprintf(stdout, "line = %s\n", a); for (;;) {}
     }
+  } else {
+    fprintf(stderr, "Unparsed dwarf operation\n"); for(;;) {}
   }
   dwarf_stk->no_ops++;
   if (dwarf_stk->no_ops >= MAX_DWARF_STK) {

@@ -91,9 +91,7 @@ unwind_again:
     for (unsigned int i = 0u; i <= 16u; i++) {
       switch (dwarf_unwind->regs[ i ].rule) {
         case REG_RULE_NONE: {
-          //if (i == 7u) {
-          //  fprintf(stdout, "\t\tR%02u %016llx\n", i, cfa_regs[ i ]);
-          //}
+          //fprintf(stdout, "Reg %2u none[%d]\n", i, dwarf_unwind->regs[ i ].rule); for (;;) {}
         } break;
 
         case REG_RULE_CFA: {

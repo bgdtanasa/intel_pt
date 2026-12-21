@@ -51,6 +51,7 @@
 #error "PERF_ATTR_CLOCK_ID is not defined"
 #endif
 
+// /sys/bus/event_source/devices/intel_pt/type
 #if !defined(INTEL_PT_TYPE)
 #error "INTEL_PT_TYPE is not defined"
 #endif

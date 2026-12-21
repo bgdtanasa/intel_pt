@@ -165,7 +165,7 @@ unsigned long long int proc_read_perfed_vm(const int                    perfed_p
     .iov_base = ((void*) (addr)),
     .iov_len  = sizeof(vm_entry)
   };
-  ssize_t                n        = process_vm_readv(perfed_pid, &local, 1, &remote, 1, 0);
+  const ssize_t          n        = process_vm_readv(perfed_pid, &local, 1, &remote, 1, 0);
 
   if (n == -1) {
     fprintf(stderr,

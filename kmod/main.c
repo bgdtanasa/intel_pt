@@ -680,6 +680,8 @@ static int my_release(struct inode* inode, struct file* file) {
   }
 
   unmap_mappings(&stk_mapping, 1u);
+  unmap_mappings(&ks_mappings[ 0u ], no_ks_mappings);
+  unmap_mappings(&us_mappings[ 0u ], no_us_mappings);
   mutex_unlock(module_mutex);
 
   return 0;
@@ -752,9 +754,6 @@ static void x_exit(void) {
   cdev_del(&my_cdev);
   class_destroy(my_cdev_class);
   unregister_chrdev_region(my_cdev_dev, 1u);
-
-  unmap_mappings(&us_mappings[ 0u ], no_us_mappings);
-  unmap_mappings(&ks_mappings[ 0u ], no_ks_mappings);
 }
 
 module_init(x_init);
